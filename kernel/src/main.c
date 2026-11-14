@@ -1,97 +1,96 @@
-#include <stdbool.h>
 #include <stddef.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdnoreturn.h>
 #include <limine.h>
+#include "framebuffer.h"
 
-// Set the base revision to 6, this is recommended as this is the latest base
-// revision described by the Limine boot protocol specification. See
-// specification for further info.
-
+// Limine base revision.
 __attribute__((used, section(".limine_requests")))
-static volatile uint64_t limine_base_revision[] = LIMINE_BASE_REVISION(6);
+static volatile uint64_t limine_base_revision[] =
+    LIMINE_BASE_REVISION(6);
 
-// The Limine requests can be placed anywhere, but it is important that the
-// compiler does not optimise them away, so, usually, they should be made
-// volatile or equivalent, _and_ they should be accessed at least once or
-// marked as used with the "used" attribute as done here.
-
+// Framebuffer request.
 __attribute__((used, section(".limine_requests")))
 static volatile struct limine_framebuffer_request framebuffer_request = {
     .id = LIMINE_FRAMEBUFFER_REQUEST_ID,
     .revision = 0
 };
 
-// Finally, define the start and end markers for the Limine requests. These can
-// also be moved anywhere, to any .c file, as seen fit.
-
+// Limine request markers.
 __attribute__((used, section(".limine_requests_start")))
-static volatile uint64_t limine_requests_start_marker[] = LIMINE_REQUESTS_START_MARKER;
+static volatile uint64_t limine_requests_start_marker[] =
+    LIMINE_REQUESTS_START_MARKER;
 
 __attribute__((used, section(".limine_requests_end")))
-static volatile uint64_t limine_requests_end_marker[] = LIMINE_REQUESTS_END_MARKER;
+static volatile uint64_t limine_requests_end_marker[] =
+    LIMINE_REQUESTS_END_MARKER;
 
-// Halt and catch fire function.
-static noreturn void hcf(void) {
-    for (;;) {
-        asm ("hlt");
+// Halt CPU.
+static noreturn void hcf(void)
+{
+    for (;;)
+    {
+        asm volatile ("hlt");
     }
 }
 
-// Scale an 8-bit colour channel value to the size the framebuffer gives the
-// channel and move it into place within a pixel.
-static uint32_t fb_channel(uint8_t value, uint8_t mask_size, uint8_t mask_shift) {
-    uint64_t max = ((uint64_t)1 << mask_size) - 1;
-    return (uint32_t)((value * max / 255) << mask_shift);
-}
-
-// Build a pixel from 8-bit red, green, and blue values following the channel
-// layout of the framebuffer.
-static uint32_t fb_pixel(struct limine_framebuffer *fb, uint8_t red, uint8_t green, uint8_t blue) {
-    return fb_channel(red, fb->red_mask_size, fb->red_mask_shift)
-         | fb_channel(green, fb->green_mask_size, fb->green_mask_shift)
-         | fb_channel(blue, fb->blue_mask_size, fb->blue_mask_shift);
-}
-
-// Print a nice pattern to a framebuffer as an example.
-static void fb_pattern(struct limine_framebuffer *fb) {
-    volatile uint32_t *fb_ptr = fb->address;
-    for (size_t y = 0; y < fb->height; y++) {
-        for (size_t x = 0; x < fb->width; x++) {
-            uint8_t blue = x * 255 / fb->width;
-            uint8_t green = y * 255 / fb->height;
-            fb_ptr[y * (fb->pitch / 4) + x] = fb_pixel(fb, 0, green, blue);
-        }
-    }
-}
-
-// The following will be our kernel's entry point. If renaming kmain() to
-// something else, make sure to change the linker script accordingly.
-void kmain(void) {
-    // Ensure the bootloader actually understands our base revision (see spec).
-    if (LIMINE_BASE_REVISION_SUPPORTED(limine_base_revision) == false) {
+// Kernel entry point.
+void kmain(void)
+{
+    // Verify Limine compatibility.
+    if (!LIMINE_BASE_REVISION_SUPPORTED(limine_base_revision))
+    {
         hcf();
     }
 
-    // Ensure we got a framebuffer.
-    if (framebuffer_request.response == NULL
-     || framebuffer_request.response->framebuffer_count < 1) {
+    // Check framebuffer availability.
+    if (framebuffer_request.response == NULL ||
+        framebuffer_request.response->framebuffer_count < 1)
+    {
         hcf();
     }
 
-    // Print the pattern to every framebuffer.
-    for (size_t i = 0; i < framebuffer_request.response->framebuffer_count; i++) {
-        struct limine_framebuffer *framebuffer = framebuffer_request.response->framebuffers[i];
+    // Get framebuffer.
+    struct limine_framebuffer *fb =
+        framebuffer_request.response->framebuffers[0];
 
-        // Ensure the framebuffer has 32-bit RGB pixels, the only kind we
-        // handle.
-        if (framebuffer->memory_model != LIMINE_FRAMEBUFFER_RGB || framebuffer->bpp != 32) {
-            hcf();
-        }
-
-        fb_pattern(framebuffer);
+    // Initialize framebuffer.
+    if (!fb_init(fb))
+    {
+        hcf();
     }
 
-    // We're done, just hang...
+    // Get screen dimensions.
+    uint64_t width = fb_get_width();
+    uint64_t height = fb_get_height();
+
+    // Dark navy background.
+    fb_clear(10, 15, 30);
+
+    // Cyan top bar.
+    fb_draw_rect(0, 0, width, 6, 0, 180, 255);
+
+    // Center coordinates.
+    uint64_t center_x = width / 2;
+    uint64_t center_y = height / 2;
+
+    // Outer logo square.
+    fb_draw_rect(
+        center_x - 100,
+        center_y - 100,
+        200, 200,
+        15, 35, 65
+    );
+
+    // Inner cyan square.
+    fb_draw_rect(
+        center_x - 70,
+        center_y - 70,
+        140, 140,
+        0, 180, 255
+    );
+
+    // Keep kernel alive.
     hcf();
 }
