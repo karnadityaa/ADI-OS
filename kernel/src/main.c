@@ -7,6 +7,7 @@
 
 #include "framebuffer.h"
 #include "bootscreen.h"
+#include "gdt/gdt.h"
 
 #define MAX_WIDTH  1920
 #define MAX_HEIGHT 1080
@@ -43,6 +44,8 @@ void kmain(void)
 {
     if (!LIMINE_BASE_REVISION_SUPPORTED(limine_base_revision))
         hcf();
+
+    gdt_init();
 
     if (framebuffer_request.response == NULL ||
         framebuffer_request.response->framebuffer_count < 1)
