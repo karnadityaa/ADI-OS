@@ -35,4 +35,6 @@ void fb_draw_rect(
 uint64_t fb_get_width(void);
 uint64_t fb_get_height(void);
 
+void fb_blit_rgb32(const uint32_t *source);
+
 #endif

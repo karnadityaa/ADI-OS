@@ -118,3 +118,26 @@ uint64_t fb_get_height(void)
 {
     return screen_height;
 }
+
+
+void fb_blit_rgb32(const uint32_t *source)
+{
+    if (fb_buffer == 0 || source == 0)
+        return;
+
+    for (uint64_t y = 0; y < screen_height; y++)
+    {
+        for (uint64_t x = 0; x < screen_width; x++)
+        {
+            uint32_t rgb = source[y * screen_width + x];
+
+            uint8_t red   = (rgb >> 16) & 0xFF;
+            uint8_t green = (rgb >> 8) & 0xFF;
+            uint8_t blue  = rgb & 0xFF;
+
+            fb_buffer[y * screen_pitch + x] =
+                make_pixel(red, green, blue);
+        }
+    }
+}
+
