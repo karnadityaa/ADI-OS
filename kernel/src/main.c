@@ -8,6 +8,7 @@
 #include "framebuffer.h"
 #include "bootscreen.h"
 #include "gdt/gdt.h"
+#include "idt/idt.h"
 
 #define MAX_WIDTH  1920
 #define MAX_HEIGHT 1080
@@ -46,6 +47,7 @@ void kmain(void)
         hcf();
 
     gdt_init();
+    idt_init();
 
     if (framebuffer_request.response == NULL ||
         framebuffer_request.response->framebuffer_count < 1)
@@ -108,6 +110,6 @@ void kmain(void)
     );
 
     fb_blit_rgb32(boot.back);
-
+    
     hcf();
 }

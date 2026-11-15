@@ -1,0 +1,30 @@
+make -C kernel
+make[1]: Entering directory '/home/aditya_karn/ADI-OS/kernel'
+mkdir -p "obj/freestanding-lgrt/src/"
+cc -g -O2 -pipe -Wall -Wextra -std=gnu11 -ffreestanding -fno-exceptions -fno-common -fno-stack-protector -fno-stack-check -fno-PIC -ffunction-sections -fdata-sections -m64 -march=x86-64 -mno-mmx -mno-sse -mno-red-zone -mcmodel=kernel -fno-stack-clash-protection -fcf-protection=none -mno-80387 -fno-lto -nostdinc -I src -I limine-protocol/include -isystem freestanding-c-hdrs/include  -MD -MP -c freestanding-lgrt/src/freestanding-lgrt.c -o obj/freestanding-lgrt/src/freestanding-lgrt.c.o
+mkdir -p "obj/src/"
+cc -g -O2 -pipe -Wall -Wextra -std=gnu11 -ffreestanding -fno-exceptions -fno-common -fno-stack-protector -fno-stack-check -fno-PIC -ffunction-sections -fdata-sections -m64 -march=x86-64 -mno-mmx -mno-sse -mno-red-zone -mcmodel=kernel -fno-stack-clash-protection -fcf-protection=none -mno-80387 -nostdinc -I src -I limine-protocol/include -isystem freestanding-c-hdrs/include  -MD -MP -c src/bootscreen.c -o obj/src/bootscreen.c.o
+mkdir -p "obj/src/"
+cc -g -O2 -pipe -Wall -Wextra -std=gnu11 -ffreestanding -fno-exceptions -fno-common -fno-stack-protector -fno-stack-check -fno-PIC -ffunction-sections -fdata-sections -m64 -march=x86-64 -mno-mmx -mno-sse -mno-red-zone -mcmodel=kernel -fno-stack-clash-protection -fcf-protection=none -mno-80387 -nostdinc -I src -I limine-protocol/include -isystem freestanding-c-hdrs/include  -MD -MP -c src/font.c -o obj/src/font.c.o
+mkdir -p "obj/src/"
+cc -g -O2 -pipe -Wall -Wextra -std=gnu11 -ffreestanding -fno-exceptions -fno-common -fno-stack-protector -fno-stack-check -fno-PIC -ffunction-sections -fdata-sections -m64 -march=x86-64 -mno-mmx -mno-sse -mno-red-zone -mcmodel=kernel -fno-stack-clash-protection -fcf-protection=none -mno-80387 -nostdinc -I src -I limine-protocol/include -isystem freestanding-c-hdrs/include  -MD -MP -c src/framebuffer.c -o obj/src/framebuffer.c.o
+mkdir -p "obj/src/gdt/"
+cc -g -O2 -pipe -Wall -Wextra -std=gnu11 -ffreestanding -fno-exceptions -fno-common -fno-stack-protector -fno-stack-check -fno-PIC -ffunction-sections -fdata-sections -m64 -march=x86-64 -mno-mmx -mno-sse -mno-red-zone -mcmodel=kernel -fno-stack-clash-protection -fcf-protection=none -mno-80387 -nostdinc -I src -I limine-protocol/include -isystem freestanding-c-hdrs/include  -MD -MP -c src/gdt/gdt.c -o obj/src/gdt/gdt.c.o
+mkdir -p "obj/src/idt/"
+cc -g -O2 -pipe -Wall -Wextra -std=gnu11 -ffreestanding -fno-exceptions -fno-common -fno-stack-protector -fno-stack-check -fno-PIC -ffunction-sections -fdata-sections -m64 -march=x86-64 -mno-mmx -mno-sse -mno-red-zone -mcmodel=kernel -fno-stack-clash-protection -fcf-protection=none -mno-80387 -nostdinc -I src -I limine-protocol/include -isystem freestanding-c-hdrs/include  -MD -MP -c src/idt/idt.c -o obj/src/idt/idt.c.o
+mkdir -p "obj/src/idt/"
+cc -g -O2 -pipe -Wall -Wextra -std=gnu11 -ffreestanding -fno-exceptions -fno-common -fno-stack-protector -fno-stack-check -fno-PIC -ffunction-sections -fdata-sections -m64 -march=x86-64 -mno-mmx -mno-sse -mno-red-zone -mcmodel=kernel -fno-stack-clash-protection -fcf-protection=none -mno-80387 -nostdinc -I src -I limine-protocol/include -isystem freestanding-c-hdrs/include  -MD -MP -c src/idt/isr.c -o obj/src/idt/isr.c.o
+mkdir -p "obj/src/"
+cc -g -O2 -pipe -Wall -Wextra -std=gnu11 -ffreestanding -fno-exceptions -fno-common -fno-stack-protector -fno-stack-check -fno-PIC -ffunction-sections -fdata-sections -m64 -march=x86-64 -mno-mmx -mno-sse -mno-red-zone -mcmodel=kernel -fno-stack-clash-protection -fcf-protection=none -mno-80387 -nostdinc -I src -I limine-protocol/include -isystem freestanding-c-hdrs/include  -MD -MP -c src/main.c -o obj/src/main.c.o
+mkdir -p "obj/src/"
+cc -g -O2 -pipe -Wall -Wextra -std=gnu11 -ffreestanding -fno-exceptions -fno-common -fno-stack-protector -fno-stack-check -fno-PIC -ffunction-sections -fdata-sections -m64 -march=x86-64 -mno-mmx -mno-sse -mno-red-zone -mcmodel=kernel -fno-stack-clash-protection -fcf-protection=none -mno-80387 -fno-lto -nostdinc -I src -I limine-protocol/include -isystem freestanding-c-hdrs/include  -MD -MP -c src/memory.c -o obj/src/memory.c.o
+mkdir -p "obj/src/gdt/"
+cc -g -O2 -pipe -Wall -Wextra -std=gnu11 -ffreestanding -fno-exceptions -fno-common -fno-stack-protector -fno-stack-check -fno-PIC -ffunction-sections -fdata-sections -m64 -march=x86-64 -mno-mmx -mno-sse -mno-red-zone -mcmodel=kernel -fno-stack-clash-protection -fcf-protection=none -mno-80387 -nostdinc -I src -I limine-protocol/include -isystem freestanding-c-hdrs/include  -MD -MP -c src/gdt/gdt_flush.S -o obj/src/gdt/gdt_flush.S.o
+mkdir -p "bin/"
+cc -g -O2 -pipe -Wall -Wextra -std=gnu11 -ffreestanding -fno-exceptions -fno-common -fno-stack-protector -fno-stack-check -fno-PIC -ffunction-sections -fdata-sections -m64 -march=x86-64 -mno-mmx -mno-sse -mno-red-zone -mcmodel=kernel -fno-stack-clash-protection -fcf-protection=none -mno-80387 -Wl,--build-id=sha1  -nostdlib -static -Wl,-z,max-page-size=0x1000 -Wl,-z,noexecstack -Wl,--gc-sections -Wl,-T,linker-scripts/x86_64.lds -Wl,-m,elf_x86_64 -no-pie -Wl,-no-pie obj/freestanding-lgrt/src/freestanding-lgrt.c.o obj/src/bootscreen.c.o obj/src/font.c.o obj/src/framebuffer.c.o obj/src/gdt/gdt.c.o obj/src/idt/idt.c.o obj/src/idt/isr.c.o obj/src/main.c.o obj/src/memory.c.o obj/src/gdt/gdt_flush.S.o -o bin/kernel
+/usr/bin/x86_64-linux-gnu-ld.bfd: obj/src/idt/idt.c.o: in function `idt_init':
+/home/aditya_karn/ADI-OS/kernel/src/idt/idt.c:74:(.text.idt_init+0xa0): undefined reference to `isr_stub_table'
+collect2: error: ld returned 1 exit status
+make[1]: *** [GNUmakefile:292: bin/kernel] Error 1
+make[1]: Leaving directory '/home/aditya_karn/ADI-OS/kernel'
+make: *** [GNUmakefile:133: kernel] Error 2
