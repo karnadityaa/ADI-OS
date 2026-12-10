@@ -22,6 +22,18 @@ static volatile uint64_t limine_base_revision[] =
     LIMINE_BASE_REVISION(6);
 
 __attribute__((used, section(".limine_requests")))
+static volatile struct limine_memmap_request memmap_request = {
+    .id = LIMINE_MEMMAP_REQUEST_ID,
+    .revision = 0
+};
+
+__attribute__((used, section(".limine_requests")))
+static volatile struct limine_hhdm_request hhdm_request = {
+    .id = LIMINE_HHDM_REQUEST_ID,
+    .revision = 0
+};
+
+__attribute__((used, section(".limine_requests")))
 static volatile struct limine_framebuffer_request framebuffer_request = {
     .id = LIMINE_FRAMEBUFFER_REQUEST_ID,
     .revision = 0
@@ -45,6 +57,25 @@ void kmain(void)
 {
     if (!LIMINE_BASE_REVISION_SUPPORTED(limine_base_revision))
         hcf();
+
+        // Verify Limine memory map response.
+    if (memmap_request.response == NULL)
+        hcf();
+
+    struct limine_memmap_response *memmap =
+        memmap_request.response;
+
+    if (memmap->entry_count == 0 || memmap->entries == NULL)
+        hcf();
+
+    // Verify Limine HHDM response.
+    if (hhdm_request.response == NULL)
+        hcf();
+
+    struct limine_hhdm_response *hhdm =
+        hhdm_request.response;
+
+    uint64_t hhdm_offset = hhdm->offset;
 
     gdt_init();
     idt_init();
