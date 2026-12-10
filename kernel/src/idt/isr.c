@@ -1,6 +1,5 @@
 
 #include "interrupts.h"
-#include "framebuffer.h"
 
 static const char *exception_names[32] =
 {
@@ -51,12 +50,6 @@ void isr_handler(struct interrupt_frame *frame)
     if (frame->vector < 32)
     {
         last_exception_name = exception_names[frame->vector];
-    }
-
-    // Visual confirmation: invalid opcode = vector 6
-    if (frame->vector == 6)
-    {
-        fb_draw_rect(20, 20, 40, 40, 255, 0, 0);
     }
 
     for (;;)
