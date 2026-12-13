@@ -1,74 +1,172 @@
-# Limine C Template
+# ADI-OS
 
-This repository will demonstrate how to set up a basic x86-64 kernel in C using
-Limine.
+**ADI-OS** is a hobby operating-system project targeting **x86-64**, written in **C and x86-64 assembly**, and booted with the **Limine** bootloader. It is being developed as a learning project, one kernel subsystem at a time.
 
-It is recommended to cross reference the contents of this repository with
-[the Limine Bare Bones](https://osdev.wiki/wiki/Limine_Bare_Bones) OSDev wiki
-page.
+> **Status:** Early kernel bring-up. The kernel boots in QEMU, initializes the framebuffer, GDT and IDT, and has a basic Physical Memory Manager (PMM). Current work is focused on read-only inspection of Limine's active page tables before implementing a Virtual Memory Manager (VMM).
 
-## How to use this?
+## Features implemented
 
-### Dependencies
+- Limine boot using Base Revision 6.
+- Framebuffer initialization and basic drawing/blitting support.
+- ADI-OS boot screen with a dark background, teal accent, progress indicator and status logs.
+- GDT initialization.
+- IDT initialization and an initial exception handler.
+- Freestanding `memcpy`, `memset`, `memmove` and `memcmp`.
+- Basic PMM using Limine's memory map and HHDM.
+- Read-only inspection of the active x86-64 paging structures.
 
-Any `make` command depends on GNU make (`gmake`) and is expected to be run
-using it. This usually means using `make` on most GNU/Linux distros, or `gmake`
-on other non-GNU systems.
+## Technology
 
-All `make all*` targets depend on a GNU-compatible C toolchain capable of
-generating x86-64 ELF objects. Usually `gcc/binutils` or `clang/llvm/lld`
-provided by any x86-64 UNIX like (including Linux) distribution will suffice.
+| Component | Choice |
+|---|---|
+| Architecture | x86-64 |
+| Languages | C and x86-64 assembly |
+| Bootloader | Limine |
+| Boot protocol | Limine Base Revision 6 |
+| Emulator | QEMU |
+| Development environment | Ubuntu on WSL2 |
+| Build system | GNU Make |
 
-Building also requires `git`, used to fetch the kernel's dependencies (see
-`kernel/get-deps`), `curl`, used to download the Limine release and the EDK2
-OVMF firmware images, and a C compiler for the host (`cc` by default, see the
-`HOST_CC` `make` variable), used to build the `limine` host utility.
+## Repository layout
 
-Additionally, building an ISO with `make all` requires `xorriso`, and building
-a HDD/USB image with `make all-hdd` requires `sgdisk` (usually from `gdisk` or
-`gptfdisk` packages) and `mtools`.
+Known high-level layout (the actual repository may contain additional files):
 
-Assembly files with the `*.S` extension are built using the same toolchain as
-the C sources. Only `*.asm` files, of which the template ships none, require
-`nasm`. The `run` targets require `qemu`.
-
-### Toolchain selection
-
-The `TOOLCHAIN` and `TOOLCHAIN_PREFIX` `make` variables can be used to set the
-toolchain. `TOOLCHAIN` can be set to `llvm` to use Clang/LLVM.
-
-For example:
+```text
+ADI-OS/
+├── kernel/
+│   ├── GNUmakefile
+│   ├── linker-scripts/
+│   │   └── x86_64.lds
+│   ├── src/
+│   │   ├── main.c
+│   │   ├── framebuffer.c
+│   │   ├── framebuffer.h
+│   │   ├── bootscreen.c
+│   │   ├── bootscreen.h
+│   │   ├── font.c
+│   │   ├── font8x16.h
+│   │   ├── gdt/
+│   │   ├── idt/
+│   │   └── memory/
+│   └── bin/
+│       └── kernel
+├── freestanding-lgrt/
+├── Makefile
+└── README.md
 ```
-make TOOLCHAIN=llvm
-```
-or:
-```
-make TOOLCHAIN_PREFIX=x86_64-elf-
-```
 
-The kernel is linked through the compiler driver, using its default linker for
-GCC and LLD for Clang. A different linker can be picked by adding a `-fuse-ld=`
-option to `LDFLAGS`.
+## Build and run
 
-Link-time optimisation can be enabled by adding `-flto` to `CFLAGS`, for
-example:
-```
-make CFLAGS='-g -O2 -pipe -flto'
+Open Ubuntu WSL from Windows:
+
+```cmd
+wsl -d Ubuntu
 ```
 
-### Makefile targets
+Then:
 
-Running `make all` will compile the kernel (from the `kernel/` directory) and
-then generate a bootable ISO image.
+```bash
+cd ~/ADI-OS
+make
+make run
+```
 
-Running `make all-hdd` will compile the kernel and then generate a raw image
-suitable to be flashed onto a USB stick or hard drive/SSD.
+For a clean rebuild:
 
-Running `make run` will build the kernel and a bootable ISO (equivalent to make
-all) and then run it using `qemu` (if installed).
+```bash
+make clean
+make
+make run
+```
 
-Running `make run-hdd` will build the kernel and a raw HDD image (equivalent to
-make all-hdd) and then run it using `qemu` (if installed).
+The root Makefile builds the bootable `template.iso` and launches QEMU through the run target. The kernel ELF is expected at `kernel/bin/kernel`.
 
-The `run-uefi` and `run-hdd-uefi` targets are equivalent to their non `-uefi`
-counterparts except that they boot `qemu` using a UEFI-compatible firmware.
+## Physical Memory Manager
+
+The PMM is located in:
+
+```text
+kernel/src/memory/pmm.c
+kernel/src/memory/pmm.h
+```
+
+Its current public interface is:
+
+```c
+bool pmm_init(const struct limine_memmap_response *memmap,
+              uint64_t hhdm_offset);
+uint64_t pmm_alloc(void);
+bool pmm_free(uint64_t physical_address);
+uint64_t pmm_get_total_pages(void);
+uint64_t pmm_get_free_pages(void);
+```
+
+The PMM uses Limine's memory map and the Higher Half Direct Map (HHDM) offset.
+
+Basic tests have passed for:
+- Allocate/free round trip.
+- Three distinct, page-aligned allocations.
+- Freeing pages in a different order.
+- Rejecting double-free and unaligned free operations.
+- Restoring the original free-page count after the tests.
+
+**Known limitations:** The PMM is not synchronized for concurrent use and does not currently zero allocated pages. Address these before relying on it for concurrent kernel execution.
+
+## Active page-table investigation
+
+The kernel is examining the page tables installed by Limine. The goal is to understand and preserve the existing mappings before implementing a VMM.
+
+Values observed during one QEMU run:
+
+| Item | Observed value |
+|---|---|
+| CR3, after masking low 12 bits | `0x7EF9E000` |
+| CR4 | `0x20` |
+| Paging mode indicated by CR4 | Four-level paging; LA57 disabled |
+| HHDM PML4 index | `0x100` |
+| HHDM PML4 entry | `0x000000007EF80027` |
+| Physical address extracted from entry | `0x7EF80000` |
+
+These values are observations from one run, **not constants**. They can change with boots, QEMU configuration, or bootloader version. Do not hardcode them.
+
+The HHDM PML4 entry's Present bit was observed to be set. Its address field points to the next-level table (the PDPT). The current task is to inspect that level safely through the HHDM.
+
+**Important:** During this investigation, do not replace CR3, modify page-table entries, or change paging configuration. First understand the current mappings and memory map, then design the VMM.
+
+## Current high-level boot flow
+
+The kernel currently performs these operations:
+
+1. Verify the Limine base revision.
+2. Validate Limine memory-map and HHDM responses.
+3. Read CR3 and derive the active PML4 address through the HHDM.
+4. Initialize the GDT and IDT.
+5. Validate and initialize the framebuffer.
+6. Initialize and display the ADI-OS boot screen.
+7. Initialize the PMM.
+8. Run basic PMM allocation/free checks.
+9. Display diagnostic information and halt.
+
+See `kernel/src/main.c` for the exact current sequence.
+
+## Planned work
+
+These are goals, not claims of completed functionality:
+
+- Finish read-only inspection of PML4, PDPT, page directories and page tables.
+- Design and implement a Virtual Memory Manager.
+- Add hardware interrupt handling and PIC/APIC support.
+- Improve PMM safety, including page clearing and synchronization as appropriate.
+- Continue implementing core kernel services.
+
+## Development guidelines
+
+- Preserve Limine's existing mappings while investigating paging.
+- Do not assume a fixed number of present PML4 entries.
+- Calculate paging indices from actual virtual addresses instead of hardcoding observed values.
+- Make small changes and test each step in QEMU.
+- Keep the kernel freestanding and avoid hosted-library dependencies.
+
+## License
+
+No license has been specified yet. Add a `LICENSE` file before distributing the project or accepting contributions under a chosen license.

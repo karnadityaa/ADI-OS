@@ -9,6 +9,7 @@
 #include "bootscreen.h"
 #include "gdt/gdt.h"
 #include "idt/idt.h"
+#include "memory/pmm.h"
 
 #define MAX_WIDTH  1920
 #define MAX_HEIGHT 1080
@@ -53,12 +54,28 @@ static noreturn void hcf(void)
         asm volatile ("hlt");
 }
 
+static void uint64_to_hex(uint64_t value, char *buffer)
+{
+    const char digits[] = "0123456789ABCDEF";
+
+    buffer[0] = '0';
+    buffer[1] = 'x';
+
+    for (int i = 0; i < 16; i++) {
+        unsigned shift = (unsigned)(15 - i) * 4;
+        buffer[2 + i] = digits[(value >> shift) & 0xF];
+    }
+
+    buffer[18] = '\0';
+}
+
+
 void kmain(void)
 {
     if (!LIMINE_BASE_REVISION_SUPPORTED(limine_base_revision))
         hcf();
 
-        // Verify Limine memory map response.
+    // Verify Limine memory map response.
     if (memmap_request.response == NULL)
         hcf();
 
@@ -76,6 +93,30 @@ void kmain(void)
         hhdm_request.response;
 
     uint64_t hhdm_offset = hhdm->offset;
+uint64_t current_cr3;
+
+asm volatile (
+    "mov %%cr3, %0"
+    : "=r"(current_cr3)
+);
+
+// Remove the lower 12 bits (CR3 flags).
+current_cr3 &= ~0xFFFULL;
+
+if (current_cr3 == 0)
+    hcf();
+
+// Convert the physical PML4 address into an HHDM virtual address.
+if (current_cr3 > UINT64_MAX - hhdm_offset)
+    hcf();
+
+uint64_t pml4_virtual = hhdm_offset + current_cr3;
+
+if (pml4_virtual > UINTPTR_MAX)
+    hcf();
+
+volatile uint64_t *pml4 =
+    (volatile uint64_t *)(uintptr_t)pml4_virtual;
 
     gdt_init();
     idt_init();
@@ -108,7 +149,24 @@ void kmain(void)
     );
 
     adi_log_line logs[3];
+    
+// Calculate the HHDM PML4 index.
+uint64_t hhdm_index =
+    (hhdm_offset >> 39) & 0x1FFULL;
 
+    uint64_t hhdm_entry = pml4[hhdm_index];
+
+if ((hhdm_entry & 1ULL) == 0)
+    hcf();
+
+// Verify that the HHDM PML4 entry is present.
+if ((pml4[hhdm_index] & 1ULL) == 0)
+    hcf();
+
+// Convert the index into hexadecimal for the boot log.
+char debug_text[19];
+uint64_to_hex(hhdm_entry, debug_text);
+    
     logs[0].state = ADI_LOG_OK;
     logs[0].text = "Kernel framebuffer initialized";
 
@@ -120,8 +178,12 @@ void kmain(void)
 
     fb_blit_rgb32(boot.back);
 
+    // Initialize the Physical Memory Manager.
+    if (!pmm_init(memmap, hhdm_offset))
+        hcf();
+
     logs[1].state = ADI_LOG_OK;
-    logs[1].text = "Boot interface initialized";
+    logs[1].text = "Physical memory manager initialized";
 
     adi_boot_update(
         &boot, 40,
@@ -131,8 +193,53 @@ void kmain(void)
 
     fb_blit_rgb32(boot.back);
 
-    logs[2].state = ADI_LOG_PENDING;
-    logs[2].text = "Kernel ready";
+    // Test multiple physical page allocations.
+uint64_t free_before = pmm_get_free_pages();
+
+uint64_t page1 = pmm_alloc();
+uint64_t page2 = pmm_alloc();
+uint64_t page3 = pmm_alloc();
+
+// All allocations must succeed.
+if (page1 == 0 || page2 == 0 || page3 == 0)
+    hcf();
+
+// All physical addresses must be page-aligned.
+if (page1 % 4096 != 0 ||
+    page2 % 4096 != 0 ||
+    page3 % 4096 != 0)
+    hcf();
+
+// All allocated pages must be different.
+if (page1 == page2 ||
+    page2 == page3 ||
+    page1 == page3)
+    hcf();
+
+// Free pages in a different order.
+if (!pmm_free(page2))
+    hcf();
+
+if (!pmm_free(page1))
+    hcf();
+
+if (!pmm_free(page3))
+    hcf();
+
+// Double-free must be rejected.
+if (pmm_free(page1))
+    hcf();
+
+// Unaligned free must be rejected.
+if (pmm_free(page2 + 1))
+    hcf();
+
+// Free-page count must return to its original value.
+if (pmm_get_free_pages() != free_before)
+    hcf();
+
+logs[2].state = ADI_LOG_OK;
+logs[2].text = debug_text;
 
     adi_boot_update(
         &boot, 60,
@@ -141,6 +248,7 @@ void kmain(void)
     );
 
     fb_blit_rgb32(boot.back);
-    
+
     hcf();
 }
+
