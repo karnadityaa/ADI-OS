@@ -1,4 +1,3 @@
-
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
@@ -10,10 +9,16 @@
 #include "gdt/gdt.h"
 #include "idt/idt.h"
 #include "memory/pmm.h"
+#include "memory/vmm.h"
 
 #define MAX_WIDTH  1920
 #define MAX_HEIGHT 1080
 #define MAX_PIXELS ((size_t)MAX_WIDTH * MAX_HEIGHT)
+
+#define PAGE_PRESENT  (1ULL << 0)
+#define PAGE_SIZE_BIT (1ULL << 7)
+
+#define PAGE_ADDRESS_MASK 0x000FFFFFFFFFF000ULL
 
 static uint32_t boot_base[MAX_PIXELS];
 static uint32_t boot_back[MAX_PIXELS];
@@ -48,11 +53,21 @@ __attribute__((used, section(".limine_requests_end")))
 static volatile uint64_t limine_requests_end_marker[] =
     LIMINE_REQUESTS_END_MARKER;
 
+
+// --------------------------------------------------
+// Halt CPU
+// --------------------------------------------------
+
 static noreturn void hcf(void)
 {
     for (;;)
         asm volatile ("hlt");
 }
+
+
+// --------------------------------------------------
+// Convert uint64_t to hexadecimal
+// --------------------------------------------------
 
 static void uint64_to_hex(uint64_t value, char *buffer)
 {
@@ -70,12 +85,41 @@ static void uint64_to_hex(uint64_t value, char *buffer)
 }
 
 
+// --------------------------------------------------
+// Convert physical address to HHDM virtual address
+// --------------------------------------------------
+
+static volatile uint64_t *physical_to_hhdm(
+    uint64_t physical_address,
+    uint64_t hhdm_offset
+)
+{
+    if (physical_address > UINT64_MAX - hhdm_offset)
+        return NULL;
+
+    uint64_t virtual_address =
+        hhdm_offset + physical_address;
+
+    if (virtual_address > UINTPTR_MAX)
+        return NULL;
+
+    return (volatile uint64_t *)(uintptr_t)virtual_address;
+}
+
+
+// --------------------------------------------------
+// Kernel Main
+// --------------------------------------------------
+
 void kmain(void)
 {
+    // ==============================================
+    // 1. Verify Limine
+    // ==============================================
+
     if (!LIMINE_BASE_REVISION_SUPPORTED(limine_base_revision))
         hcf();
 
-    // Verify Limine memory map response.
     if (memmap_request.response == NULL)
         hcf();
 
@@ -85,7 +129,6 @@ void kmain(void)
     if (memmap->entry_count == 0 || memmap->entries == NULL)
         hcf();
 
-    // Verify Limine HHDM response.
     if (hhdm_request.response == NULL)
         hcf();
 
@@ -93,33 +136,50 @@ void kmain(void)
         hhdm_request.response;
 
     uint64_t hhdm_offset = hhdm->offset;
-uint64_t current_cr3;
 
-asm volatile (
-    "mov %%cr3, %0"
-    : "=r"(current_cr3)
-);
 
-// Remove the lower 12 bits (CR3 flags).
-current_cr3 &= ~0xFFFULL;
+    // ==============================================
+    // 2. Read CR3
+    // ==============================================
 
-if (current_cr3 == 0)
-    hcf();
+    uint64_t current_cr3;
 
-// Convert the physical PML4 address into an HHDM virtual address.
-if (current_cr3 > UINT64_MAX - hhdm_offset)
-    hcf();
+    asm volatile (
+        "mov %%cr3, %0"
+        : "=r"(current_cr3)
+    );
 
-uint64_t pml4_virtual = hhdm_offset + current_cr3;
+    current_cr3 &= ~0xFFFULL;
 
-if (pml4_virtual > UINTPTR_MAX)
-    hcf();
+    if (current_cr3 == 0)
+        hcf();
 
-volatile uint64_t *pml4 =
-    (volatile uint64_t *)(uintptr_t)pml4_virtual;
+    // Calculate the virtual address of the PML4
+    // through the Higher Half Direct Map.
+    if (current_cr3 > UINT64_MAX - hhdm_offset)
+        hcf();
+
+    uint64_t pml4_virtual =
+        hhdm_offset + current_cr3;
+
+    volatile uint64_t *pml4 =
+        physical_to_hhdm(current_cr3, hhdm_offset);
+
+    if (pml4 == NULL)
+        hcf();
+
+
+    // ==============================================
+    // 3. Initialize GDT and IDT
+    // ==============================================
 
     gdt_init();
     idt_init();
+
+
+    // ==============================================
+    // 4. Initialize Framebuffer
+    // ==============================================
 
     if (framebuffer_request.response == NULL ||
         framebuffer_request.response->framebuffer_count < 1)
@@ -137,6 +197,11 @@ volatile uint64_t *pml4 =
     if (width > MAX_WIDTH || height > MAX_HEIGHT)
         hcf();
 
+
+    // ==============================================
+    // 5. Initialize Boot Screen
+    // ==============================================
+
     adi_boot boot;
 
     adi_boot_init(
@@ -148,107 +213,318 @@ volatile uint64_t *pml4 =
         ADI_ACCENT_TEAL
     );
 
-    adi_log_line logs[3];
-    
-// Calculate the HHDM PML4 index.
-uint64_t hhdm_index =
-    (hhdm_offset >> 39) & 0x1FFULL;
+    adi_log_line logs[4];
+
+    char debug_text[19];
+
+    uint64_t inspected_entry = 0;
+    uint64_t inspected_level = 0;
+    uint64_t inspected_virtual_address = pml4_virtual;
+    uint64_t mapped_physical_address = 0;
+    uint64_t mapping_size = 0;
+
+
+    // ==============================================
+    // 6. Inspect PML4
+    // ==============================================
+
+    uint64_t hhdm_index =
+        (pml4_virtual >> 39) & 0x1FFULL;
 
     uint64_t hhdm_entry = pml4[hhdm_index];
 
-if ((hhdm_entry & 1ULL) == 0)
-    hcf();
+    if ((hhdm_entry & PAGE_PRESENT) == 0)
+        hcf();
 
-// Verify that the HHDM PML4 entry is present.
-if ((pml4[hhdm_index] & 1ULL) == 0)
-    hcf();
+    // ==============================================
+    // 7. Inspect PDPT
+    // ==============================================
 
-// Convert the index into hexadecimal for the boot log.
-char debug_text[19];
-uint64_to_hex(hhdm_entry, debug_text);
-    
+    uint64_t pdpt_physical =
+        hhdm_entry & PAGE_ADDRESS_MASK;
+
+    volatile uint64_t *pdpt =
+        physical_to_hhdm(pdpt_physical, hhdm_offset);
+
+    if (pdpt == NULL)
+        hcf();
+
+    uint64_t pdpt_index =
+        (pml4_virtual >> 30) & 0x1FFULL;
+
+    uint64_t pdpt_entry = pdpt[pdpt_index];
+
+    if ((pdpt_entry & PAGE_PRESENT) == 0)
+        hcf();
+
+    inspected_entry = pdpt_entry;
+    inspected_level = 3;
+
+
+    // ==============================================
+    // 8. Check PDPT Large Page
+    // ==============================================
+
+    bool pdpt_large_page =
+        (pdpt_entry & PAGE_SIZE_BIT) != 0;
+
+    if (!pdpt_large_page)
+    {
+        // ==========================================
+        // 9. Inspect Page Directory
+        // ==========================================
+
+        uint64_t pd_physical =
+            pdpt_entry & PAGE_ADDRESS_MASK;
+
+        volatile uint64_t *pd =
+            physical_to_hhdm(pd_physical, hhdm_offset);
+
+        if (pd == NULL)
+            hcf();
+
+        uint64_t pd_index =
+            (pml4_virtual >> 21) & 0x1FFULL;
+
+        uint64_t pd_entry = pd[pd_index];
+
+        inspected_entry = pd_entry;
+        inspected_level = 2;
+
+
+        // ==========================================
+        // 10. Check Page Directory Entry
+        // ==========================================
+
+        if ((pd_entry & PAGE_PRESENT) != 0)
+        {
+            bool pd_large_page =
+                (pd_entry & PAGE_SIZE_BIT) != 0;
+
+            if (pd_large_page)
+{
+                mapping_size = 2ULL * 1024 * 1024;
+
+                mapped_physical_address =
+                    (pd_entry & 0x000FFFFFFFE00000ULL) |
+                    (inspected_virtual_address & 0x1FFFFFULL);
+}
+
+            if (!pd_large_page)
+            {
+                // ==================================
+                // 11. Inspect Page Table
+                // ==================================
+
+                uint64_t pt_physical =
+                    pd_entry & PAGE_ADDRESS_MASK;
+
+                volatile uint64_t *pt =
+                    physical_to_hhdm(
+                        pt_physical,
+                        hhdm_offset
+                    );
+
+                if (pt == NULL)
+                    hcf();
+
+                uint64_t pt_index =
+                    (pml4_virtual >> 12) & 0x1FFULL;
+                uint64_t pt_entry = pt[pt_index];
+
+                // Even if the entry is absent,
+                // record its value for debugging.
+                inspected_entry = pt_entry;
+                inspected_level = 1;
+                
+            }
+        }
+    }
+
+
+    // ==============================================
+    // 12. Prepare Debug Log
+    // ==============================================
+
+    uint64_to_hex(mapped_physical_address, debug_text);
+
+    char size_text[19];
+    uint64_to_hex(mapping_size, size_text);
+
+    // ==============================================
+    // 13. Update Boot Screen
+    // ==============================================
+
     logs[0].state = ADI_LOG_OK;
     logs[0].text = "Kernel framebuffer initialized";
 
     adi_boot_update(
-        &boot, 20,
+        &boot,
+        20,
         "Initializing graphics",
-        logs, 1
+        logs,
+        1
     );
 
     fb_blit_rgb32(boot.back);
 
-    // Initialize the Physical Memory Manager.
+
+    // ==============================================
+    // 14. Initialize Physical Memory Manager
+    // ==============================================
+
     if (!pmm_init(memmap, hhdm_offset))
+        hcf();
+    
+    if (!vmm_init(hhdm_offset))
+        hcf();
+
+    // ==============================================
+    // VMM Address Translation Test
+    // ==============================================
+
+    uint64_t translated_address = 0;
+
+    // Translate the virtual address of our PML4.
+    if (!vmm_translate(pml4_virtual, &translated_address))
+        hcf();
+
+    // It should translate back to the CR3 physical address.
+    if (translated_address != current_cr3)
+        hcf();
+
+        // ==============================================
+// VMM mapping test
+// ==============================================
+
+// Allocate a physical page.
+uint64_t test_physical = pmm_alloc();
+
+if (test_physical == 0)
+    hcf();
+
+// Choose an unused virtual address.
+// This address must not overlap existing kernel or HHDM mappings.
+uint64_t test_virtual = 0x0000400000000000ULL;
+
+// Create the mapping.
+if (!vmm_map_page(
+        test_virtual,
+        test_physical,
+        0x03ULL))
+{
+    pmm_free(test_physical);
+    hcf();
+}
+
+// Verify the translation.
+uint64_t test_translated = 0;
+
+if (!vmm_translate(test_virtual, &test_translated))
+    hcf();
+
+if (test_translated != test_physical)
+    hcf();
+
+// Write and read a test value.
+volatile uint64_t *test_pointer =
+    (volatile uint64_t *)(uintptr_t)test_virtual;
+
+*test_pointer = 0xAD10AD10CAFEBEEFULL;
+
+if (*test_pointer != 0xAD10AD10CAFEBEEFULL)
+    hcf();
+
+// Remove the mapping.
+if (!vmm_unmap_page(test_virtual))
+    hcf();
+
+// Verify that the mapping no longer exists.
+if (vmm_translate(test_virtual, &test_translated))
+    hcf();
+
+// Free the physical page.
+if (!pmm_free(test_physical))
+    hcf();
+    
+    if (!vmm_is_initialized())
         hcf();
 
     logs[1].state = ADI_LOG_OK;
     logs[1].text = "Physical memory manager initialized";
 
     adi_boot_update(
-        &boot, 40,
+        &boot,
+        40,
         "Preparing kernel services",
-        logs, 2
+        logs,
+        2
     );
 
     fb_blit_rgb32(boot.back);
 
-    // Test multiple physical page allocations.
-uint64_t free_before = pmm_get_free_pages();
 
-uint64_t page1 = pmm_alloc();
-uint64_t page2 = pmm_alloc();
-uint64_t page3 = pmm_alloc();
+    // ==============================================
+    // 15. Test Physical Page Allocation
+    // ==============================================
 
-// All allocations must succeed.
-if (page1 == 0 || page2 == 0 || page3 == 0)
-    hcf();
+    uint64_t free_before = pmm_get_free_pages();
 
-// All physical addresses must be page-aligned.
-if (page1 % 4096 != 0 ||
-    page2 % 4096 != 0 ||
-    page3 % 4096 != 0)
-    hcf();
+    uint64_t page1 = pmm_alloc();
+    uint64_t page2 = pmm_alloc();
+    uint64_t page3 = pmm_alloc();
 
-// All allocated pages must be different.
-if (page1 == page2 ||
-    page2 == page3 ||
-    page1 == page3)
-    hcf();
+    if (page1 == 0 || page2 == 0 || page3 == 0)
+        hcf();
 
-// Free pages in a different order.
-if (!pmm_free(page2))
-    hcf();
+    if (page1 % 4096 != 0 ||
+        page2 % 4096 != 0 ||
+        page3 % 4096 != 0)
+        hcf();
 
-if (!pmm_free(page1))
-    hcf();
+    if (page1 == page2 ||
+        page2 == page3 ||
+        page1 == page3)
+        hcf();
 
-if (!pmm_free(page3))
-    hcf();
+    if (!pmm_free(page2))
+        hcf();
 
-// Double-free must be rejected.
-if (pmm_free(page1))
-    hcf();
+    if (!pmm_free(page1))
+        hcf();
 
-// Unaligned free must be rejected.
-if (pmm_free(page2 + 1))
-    hcf();
+    if (!pmm_free(page3))
+        hcf();
 
-// Free-page count must return to its original value.
-if (pmm_get_free_pages() != free_before)
-    hcf();
+    if (pmm_free(page1))
+        hcf();
 
-logs[2].state = ADI_LOG_OK;
-logs[2].text = debug_text;
+    if (pmm_free(page2 + 1))
+        hcf();
+
+    if (pmm_get_free_pages() != free_before)
+        hcf();
+
+
+    // ==============================================
+    // 16. Final Boot Log
+    // ==============================================
+
+    logs[2].state = ADI_LOG_OK;
+    logs[2].text = debug_text;
+
+    logs[3].state = ADI_LOG_OK;
+    logs[3].text = size_text;
 
     adi_boot_update(
-        &boot, 60,
-        "Waiting for system initialization",
-        logs, 3
+        &boot,
+        60,
+        "Inspecting virtual memory mappings",
+        logs,
+        4
     );
 
     fb_blit_rgb32(boot.back);
 
     hcf();
 }
-
