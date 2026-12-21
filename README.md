@@ -169,4 +169,4 @@ These are goals, not claims of completed functionality:
 
 ## License
 
-No license has been specified yet. Add a `LICENSE` file before distributing the project or accepting contributions under a chosen license.
+ADI-OS is released under the Zero-Clause BSD license (0BSD). See LICENSE.
