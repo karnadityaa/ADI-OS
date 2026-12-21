@@ -169,4 +169,4 @@ These are goals, not claims of completed functionality:
 
 ## License
 
-ADI-OS is released under the Zero-Clause BSD license (0BSD). See [Link Text](LICENSE).
+ADI-OS is released under the Zero-Clause BSD license (0BSD). See [LICENSE](LICENSE).
