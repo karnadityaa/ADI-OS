@@ -94,6 +94,9 @@ void idt_init(void)
     idtr.limit = sizeof(idt) - 1;
     idtr.base = (uintptr_t)&idt[0];
 
+    // Double fault runs on its own stack (IST1).
+    idt[8].ist = 1;
+
     // Load IDT into CPU.
     idt_load(&idtr);
 }
