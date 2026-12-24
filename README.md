@@ -170,3 +170,13 @@ These are goals, not claims of completed functionality:
 ## License
 
 ADI-OS is released under the Zero-Clause BSD license (0BSD). See [LICENSE](LICENSE).
+
+## Third-Party Components
+
+The boot screen font bitmap is generated from DejaVu Sans Mono.
+
+- Font source and generation details: `THIRD_PARTY_NOTICES/FONT-SOURCE.md`
+- Third-party license: `THIRD_PARTY_NOTICES/DEJAVU-FONTS-LICENSE.html`
+- Font generator: `tools/genfont.py`
+
+The original font remains subject to its applicable third-party licensing terms.
