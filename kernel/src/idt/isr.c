@@ -42,8 +42,33 @@ volatile uint64_t last_exception_error = 0;
 
 volatile const char *last_exception_name = "None";
 
+static inline void outb(uint16_t port, uint8_t v) {
+    __asm__ volatile ("outb %0, %1" : : "a"(v), "Nd"(port));
+}
+static inline uint8_t inb(uint16_t port) {
+    uint8_t v;
+    __asm__ volatile ("inb %1, %0" : "=a"(v) : "Nd"(port));
+    return v;
+}
+static void serial_putc(char c) {
+    while (!(inb(0x3FD) & 0x20)) { }
+    outb(0x3F8, (uint8_t)c);
+}
+static void serial_print(const char *s) {
+    while (*s) serial_putc(*s++);
+}
+static void serial_field(const char *name, uint64_t v) {
+    serial_print(name);
+    for (int shift = 60; shift >= 0; shift -= 4)
+        serial_putc("0123456789ABCDEF"[(v >> shift) & 0xF]);
+    serial_print("\r\n");
+}
+
 void isr_handler(struct interrupt_frame *frame)
 {
+    uint64_t cr2;
+    __asm__ volatile ("mov %%cr2, %0" : "=r"(cr2));
+
     last_exception_vector = frame->vector;
     last_exception_error = frame->error_code;
 
@@ -51,6 +76,14 @@ void isr_handler(struct interrupt_frame *frame)
     {
         last_exception_name = exception_names[frame->vector];
     }
+
+    serial_print("\r\nKERNEL EXCEPTION: ");
+    serial_print(frame->vector < 32 ? exception_names[frame->vector] : "Unknown");
+    serial_print("\r\n");
+    serial_field("vector ", frame->vector);
+    serial_field("error  ", frame->error_code);
+    serial_field("rip    ", frame->rip);
+    serial_field("cr2    ", cr2);   // only meaningful for page faults
 
     for (;;)
     {
