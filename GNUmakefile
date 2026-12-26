@@ -62,7 +62,8 @@ run: $(IMAGE_NAME).iso
 	qemu-system-x86_64 \
 		-cdrom $(IMAGE_NAME).iso \
 		-boot d \
-		$(QEMUFLAGS)
+		$(QEMUFLAGS) \
+		-serial stdio
 
 .PHONY: run-uefi
 run-uefi: edk2-ovmf-bins $(IMAGE_NAME).iso

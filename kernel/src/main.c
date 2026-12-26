@@ -10,6 +10,7 @@
 #include "idt/idt.h"
 #include "memory/pmm.h"
 #include "memory/vmm.h"
+#include "drivers/serial.h"
 
 #define MAX_WIDTH  1920
 #define MAX_HEIGHT 1080
@@ -113,6 +114,9 @@ static volatile uint64_t *physical_to_hhdm(
 
 void kmain(void)
 {
+
+    serial_init();
+    serial_print("ADI-OS: Serial initialized\r\n");
     // ==============================================
     // 1. Verify Limine
     // ==============================================
@@ -175,6 +179,9 @@ void kmain(void)
 
     gdt_init();
     idt_init();
+
+    serial_print("ADI-OS: Testing invalid opcode\r\n");
+
 
 
     // ==============================================
