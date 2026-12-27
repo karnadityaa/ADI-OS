@@ -11,6 +11,9 @@
 #include "memory/pmm.h"
 #include "memory/vmm.h"
 #include "drivers/serial.h"
+#include "idt/irq.h"
+#include "drivers/pic.h"
+#include "drivers/pit.h"
 
 #define MAX_WIDTH  1920
 #define MAX_HEIGHT 1080
@@ -142,6 +145,8 @@ void kmain(void)
     uint64_t hhdm_offset = hhdm->offset;
 
 
+
+
     // ==============================================
     // 2. Read CR3
     // ==============================================
@@ -179,9 +184,32 @@ void kmain(void)
 
     gdt_init();
     idt_init();
+    irq_init();
+    pic_init();
 
-    serial_print("ADI-OS: Testing invalid opcode\r\n");
+    serial_print("DEBUG: GDT, IDT and PIC initialized\r\n");
 
+    uint32_t apic_low;
+    uint32_t apic_high;
+
+    __asm__ volatile (
+        "rdmsr"
+        : "=a"(apic_low), "=d"(apic_high)
+        : "c"(0x1B)
+    );
+
+    uint64_t apic_msr =
+        ((uint64_t)apic_high << 32) | apic_low;
+
+    uint64_t apic_physical_base =
+        apic_msr & 0x0000000FFFFFF000ULL;
+
+    if ((apic_msr & (1ULL << 11)) == 0 ||
+        (apic_msr & (1ULL << 10)) != 0)
+    {
+        serial_print("ERROR: Local APIC is disabled or in x2APIC mode\r\n");
+        hcf();
+    }
 
 
     // ==============================================
@@ -380,11 +408,50 @@ void kmain(void)
     // 14. Initialize Physical Memory Manager
     // ==============================================
 
-    if (!pmm_init(memmap, hhdm_offset))
+    if (!pmm_init(memmap, hhdm_offset)) {
+        serial_print("ERROR: PMM initialization failed\r\n");
         hcf();
-    
-    if (!vmm_init(hhdm_offset))
+    }
+
+    serial_print("DEBUG: PMM initialized\r\n");
+
+    if (!vmm_init(hhdm_offset)) {
+        serial_print("ERROR: VMM initialization failed\r\n");
         hcf();
+    }
+
+    serial_print("DEBUG: VMM initialized\r\n");
+
+    // ==============================================
+    // Map Local APIC MMIO page
+    // ==============================================
+
+    uint64_t apic_virtual_base = 0x0000500000000000ULL;
+
+    if (!vmm_map_page(
+            apic_virtual_base,
+            apic_physical_base,
+            0x1BULL))
+    {
+        serial_print("ERROR: Local APIC mapping failed\r\n");
+        hcf();
+    }
+
+    volatile uint32_t *lapic =
+        (volatile uint32_t *)(uintptr_t)apic_virtual_base;
+
+    // ==============================================
+    // Enable Local APIC LINT0 ExtINT input
+    // ==============================================
+
+    uint32_t lint0_value = lapic[0x350 / 4];
+
+    // Clear bit 16 (mask bit).
+    lint0_value &= ~(1U << 16);
+
+    lapic[0x350 / 4] = lint0_value;
+
+    __asm__ volatile ("mfence" ::: "memory");
 
     // ==============================================
     // VMM Address Translation Test
@@ -392,13 +459,17 @@ void kmain(void)
 
     uint64_t translated_address = 0;
 
-    // Translate the virtual address of our PML4.
-    if (!vmm_translate(pml4_virtual, &translated_address))
+    if (!vmm_translate(pml4_virtual, &translated_address)) {
+        serial_print("ERROR: VMM translation failed\r\n");
         hcf();
+    }
 
-    // It should translate back to the CR3 physical address.
-    if (translated_address != current_cr3)
+    if (translated_address != current_cr3) {
+        serial_print("ERROR: PML4 translation mismatch\r\n");
         hcf();
+    }
+
+    serial_print("DEBUG: VMM address translation passed\r\n");
 
         // ==============================================
 // VMM mapping test
@@ -447,18 +518,26 @@ if (!vmm_unmap_page(test_virtual))
     hcf();
 
 // Verify that the mapping no longer exists.
-if (vmm_translate(test_virtual, &test_translated))
+if (vmm_translate(test_virtual, &test_translated)) {
     hcf();
+}
 
 // Free the physical page.
-if (!pmm_free(test_physical))
+if (!pmm_free(test_physical)) {
     hcf();
-    
-    if (!vmm_is_initialized())
-        hcf();
+}
+
+serial_print("DEBUG: VMM mapping test passed\r\n");
+
+if (!vmm_is_initialized()) {
+    hcf();
+}
+
+serial_print("DEBUG: VMM initialization check passed\r\n");
 
     logs[1].state = ADI_LOG_OK;
     logs[1].text = "Physical memory manager initialized";
+
 
     adi_boot_update(
         &boot,
@@ -512,6 +591,8 @@ if (!pmm_free(test_physical))
     if (pmm_get_free_pages() != free_before)
         hcf();
 
+    serial_print("DEBUG: PMM allocation tests passed\r\n");
+
 
     // ==============================================
     // 16. Final Boot Log
@@ -533,5 +614,36 @@ if (!pmm_free(test_physical))
 
     fb_blit_rgb32(boot.back);
 
-    hcf();
+    // ==============================================
+    // 17. Initialize Programmable Interval Timer
+    // ==============================================
+
+    pit_init(100);
+
+    serial_print("ADI-OS: PIT initialized at 100 Hz\r\n");
+
+    // Enable CPU maskable interrupts.
+    __asm__ volatile ("sti");
+
+    serial_print("ADI-OS: Hardware interrupts enabled\r\n");
+
+    // ==============================================
+    // 18. PIT Interrupt Test
+    // ==============================================
+
+    uint64_t last_reported_tick = 0;
+
+    for (;;) {
+        __asm__ volatile ("hlt");
+
+        uint64_t current_ticks = pit_get_ticks();
+
+        if (current_ticks >= last_reported_tick + 100) {
+            last_reported_tick = current_ticks;
+
+            serial_print("PIT ticks: ");
+            serial_print_hex(current_ticks);
+            serial_print("\r\n");
+        }
+    }
 }

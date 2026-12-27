@@ -50,6 +50,23 @@ ISR_NOERR 28
 ISR_ERR   29
 ISR_ERR   30
 ISR_NOERR 31
+# Hardware IRQ stubs: vectors 32–47.
+ISR_NOERR 32
+ISR_NOERR 33
+ISR_NOERR 34
+ISR_NOERR 35
+ISR_NOERR 36
+ISR_NOERR 37
+ISR_NOERR 38
+ISR_NOERR 39
+ISR_NOERR 40
+ISR_NOERR 41
+ISR_NOERR 42
+ISR_NOERR 43
+ISR_NOERR 44
+ISR_NOERR 45
+ISR_NOERR 46
+ISR_NOERR 47
 
 isr_common:
     # Save general-purpose registers.
@@ -141,5 +158,21 @@ isr_stub_table:
     .quad isr29
     .quad isr30
     .quad isr31
+    .quad isr32
+    .quad isr33
+    .quad isr34
+    .quad isr35
+    .quad isr36
+    .quad isr37
+    .quad isr38
+    .quad isr39
+    .quad isr40
+    .quad isr41
+    .quad isr42
+    .quad isr43
+    .quad isr44
+    .quad isr45
+    .quad isr46
+    .quad isr47
 
 .section .note.GNU-stack,"",@progbits

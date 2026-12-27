@@ -29,7 +29,7 @@ static struct idt_entry idt[IDT_ENTRIES];
 
 static struct idt_pointer idtr;
 
-extern void *isr_stub_table[32];
+extern void *isr_stub_table[48];
 
 static void idt_set_gate(
     uint8_t vector,
@@ -83,7 +83,7 @@ void idt_init(void)
     }
 
     // Install CPU exception handlers.
-    for (int i = 0; i < 32; i++)
+    for (int i = 0; i < 48; i++)
     {
         idt_set_gate(
             (uint8_t)i,

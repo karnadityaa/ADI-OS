@@ -1,6 +1,8 @@
 
 #include "interrupts.h"
 #include "drivers/serial.h"
+#include "irq.h"
+#include "drivers/pic.h"
 
 static const char *exception_names[32] =
 {
@@ -40,16 +42,31 @@ static const char *exception_names[32] =
 
 volatile uint64_t last_exception_vector = 0;
 volatile uint64_t last_exception_error = 0;
-
 volatile const char *last_exception_name = "None";
 
 void isr_handler(struct interrupt_frame *frame)
 {
-    last_exception_vector = frame->vector;
-    last_exception_error = frame->error_code;
+    if (frame == 0)
+        return;
 
+    // Hardware IRQs: vectors 32–47.
+    if (frame->vector >= 32 && frame->vector < 48)
+    {
+        uint8_t irq = (uint8_t)(frame->vector - 32);
+
+        irq_dispatch(frame);
+        pic_send_eoi(irq);
+
+        return;
+    }
+
+    // CPU exceptions: vectors 0–31.
     if (frame->vector < 32)
+    {
+        last_exception_vector = frame->vector;
+        last_exception_error = frame->error_code;
         last_exception_name = exception_names[frame->vector];
+    }
 
     serial_print("\r\nKERNEL EXCEPTION: ");
     serial_print(
