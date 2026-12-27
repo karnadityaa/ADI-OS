@@ -14,6 +14,7 @@
 #include "idt/irq.h"
 #include "drivers/pic.h"
 #include "drivers/pit.h"
+#include "drivers/lapic.h"
 
 #define MAX_WIDTH  1920
 #define MAX_HEIGHT 1080
@@ -189,28 +190,6 @@ void kmain(void)
 
     serial_print("DEBUG: GDT, IDT and PIC initialized\r\n");
 
-    uint32_t apic_low;
-    uint32_t apic_high;
-
-    __asm__ volatile (
-        "rdmsr"
-        : "=a"(apic_low), "=d"(apic_high)
-        : "c"(0x1B)
-    );
-
-    uint64_t apic_msr =
-        ((uint64_t)apic_high << 32) | apic_low;
-
-    uint64_t apic_physical_base =
-        apic_msr & 0x0000000FFFFFF000ULL;
-
-    if ((apic_msr & (1ULL << 11)) == 0 ||
-        (apic_msr & (1ULL << 10)) != 0)
-    {
-        serial_print("ERROR: Local APIC is disabled or in x2APIC mode\r\n");
-        hcf();
-    }
-
 
     // ==============================================
     // 4. Initialize Framebuffer
@@ -252,8 +231,6 @@ void kmain(void)
 
     char debug_text[19];
 
-    uint64_t inspected_entry = 0;
-    uint64_t inspected_level = 0;
     uint64_t inspected_virtual_address = pml4_virtual;
     uint64_t mapped_physical_address = 0;
     uint64_t mapping_size = 0;
@@ -292,9 +269,6 @@ void kmain(void)
     if ((pdpt_entry & PAGE_PRESENT) == 0)
         hcf();
 
-    inspected_entry = pdpt_entry;
-    inspected_level = 3;
-
 
     // ==============================================
     // 8. Check PDPT Large Page
@@ -322,9 +296,6 @@ void kmain(void)
             (pml4_virtual >> 21) & 0x1FFULL;
 
         uint64_t pd_entry = pd[pd_index];
-
-        inspected_entry = pd_entry;
-        inspected_level = 2;
 
 
         // ==========================================
@@ -366,12 +337,6 @@ void kmain(void)
                 uint64_t pt_index =
                     (pml4_virtual >> 12) & 0x1FFULL;
                 uint64_t pt_entry = pt[pt_index];
-
-                // Even if the entry is absent,
-                // record its value for debugging.
-                inspected_entry = pt_entry;
-                inspected_level = 1;
-                
             }
         }
     }
@@ -423,35 +388,15 @@ void kmain(void)
     serial_print("DEBUG: VMM initialized\r\n");
 
     // ==============================================
-    // Map Local APIC MMIO page
+    // Initialize Local APIC
     // ==============================================
 
-    uint64_t apic_virtual_base = 0x0000500000000000ULL;
-
-    if (!vmm_map_page(
-            apic_virtual_base,
-            apic_physical_base,
-            0x1BULL))
-    {
-        serial_print("ERROR: Local APIC mapping failed\r\n");
+    if (!lapic_init()) {
+        serial_print("ERROR: Local APIC initialization failed\r\n");
         hcf();
     }
 
-    volatile uint32_t *lapic =
-        (volatile uint32_t *)(uintptr_t)apic_virtual_base;
-
-    // ==============================================
-    // Enable Local APIC LINT0 ExtINT input
-    // ==============================================
-
-    uint32_t lint0_value = lapic[0x350 / 4];
-
-    // Clear bit 16 (mask bit).
-    lint0_value &= ~(1U << 16);
-
-    lapic[0x350 / 4] = lint0_value;
-
-    __asm__ volatile ("mfence" ::: "memory");
+    serial_print("ADI-OS: Local APIC initialized\r\n");
 
     // ==============================================
     // VMM Address Translation Test
