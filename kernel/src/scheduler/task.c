@@ -1,4 +1,5 @@
 #include "task.h"
+#include "sched.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -176,10 +177,7 @@ static __attribute__((noreturn, naked))
 void task_return_trampoline(void)
 {
     __asm__(
-        "cli\n"
-        "1:\n"
-        "hlt\n"
-        "jmp 1b\n"
+        "call scheduler_exit_current\n"
     );
 }
 
@@ -301,7 +299,7 @@ bool task_destroy(task_t *task)
         return false;
 
     // Do not release a stack while its task is running.
-    if (task->state == TASK_RUNNING)
+    if (task->state == TASK_RUNNING || task->registered)
         return false;
 
     if (!release_stack(task))

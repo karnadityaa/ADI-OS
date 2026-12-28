@@ -24,6 +24,8 @@ typedef struct task
 
     task_state_t state;
 
+    bool registered;
+
     void (*entry)(void);
 
     uint64_t stack_base;

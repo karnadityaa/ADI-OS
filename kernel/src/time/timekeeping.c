@@ -18,7 +18,8 @@ void sleep_ms(uint64_t milliseconds) {
     // Round up so the requested duration is never shortened.
     uint64_t required_ticks =
         milliseconds / TIMER_TICK_MS +
-        (milliseconds % TIMER_TICK_MS != 0);
+        (milliseconds % TIMER_TICK_MS != 0) +
+        1;  // the current tick is already partly over
 
     uint64_t start_ticks = lapic_timer_get_ticks();
 

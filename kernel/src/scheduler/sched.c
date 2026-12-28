@@ -63,6 +63,7 @@ bool scheduler_add_task(task_t *task)
     }
 
     registered_tasks[registered_count++] = task;
+    task->registered = true;
 
     return true;
 }
@@ -95,6 +96,7 @@ bool scheduler_remove_task(task_t *task)
         }
 
         registered_count--;
+        task->registered = false;
         registered_tasks[registered_count] = NULL;
 
         return true;
@@ -195,6 +197,13 @@ static void schedule_current(void)
 
     task_t *next = select_next_task(next_index, previous);
 
+    if (next == NULL && previous->state == TASK_READY)
+    {
+        // Nobody else to run: carry on.
+        previous->state = TASK_RUNNING;
+        return;
+    }
+
     if (next == NULL)
     {
         // No runnable task: return to the bootstrap context.
@@ -247,6 +256,19 @@ void scheduler_block_current(void)
     schedule_current();
 }
 
+
+
+void scheduler_exit_current(void)
+{
+    if (current_task != NULL)
+    {
+        current_task->state = TASK_TERMINATED;
+        schedule_current();
+    }
+
+    for (;;)
+        __asm__ volatile ("cli; hlt");
+}
 
 
 // ==============================================
