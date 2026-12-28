@@ -16,6 +16,7 @@
 #include "drivers/pit.h"
 #include "drivers/lapic.h"
 #include "drivers/lapic_timer.h"
+#include "tests/memory_tests.h"
 
 #define MAX_WIDTH  1920
 #define MAX_HEIGHT 1080
@@ -400,86 +401,15 @@ void kmain(void)
     serial_print("ADI-OS: Local APIC initialized\r\n");
 
     // ==============================================
-    // VMM Address Translation Test
+    // Run Memory Manager Tests
     // ==============================================
 
-    uint64_t translated_address = 0;
-
-    if (!vmm_translate(pml4_virtual, &translated_address)) {
-        serial_print("ERROR: VMM translation failed\r\n");
+    if (!memory_tests_run(pml4_virtual, current_cr3)) {
+        serial_print("ERROR: Memory tests failed\r\n");
         hcf();
     }
 
-    if (translated_address != current_cr3) {
-        serial_print("ERROR: PML4 translation mismatch\r\n");
-        hcf();
-    }
 
-    serial_print("DEBUG: VMM address translation passed\r\n");
-
-        // ==============================================
-// VMM mapping test
-// ==============================================
-
-// Allocate a physical page.
-uint64_t test_physical = pmm_alloc();
-
-if (test_physical == 0)
-    hcf();
-
-// Choose an unused virtual address.
-// This address must not overlap existing kernel or HHDM mappings.
-uint64_t test_virtual = 0x0000400000000000ULL;
-
-// Create the mapping.
-if (!vmm_map_page(
-        test_virtual,
-        test_physical,
-        0x03ULL))
-{
-    pmm_free(test_physical);
-    hcf();
-}
-
-// Verify the translation.
-uint64_t test_translated = 0;
-
-if (!vmm_translate(test_virtual, &test_translated))
-    hcf();
-
-if (test_translated != test_physical)
-    hcf();
-
-// Write and read a test value.
-volatile uint64_t *test_pointer =
-    (volatile uint64_t *)(uintptr_t)test_virtual;
-
-*test_pointer = 0xAD10AD10CAFEBEEFULL;
-
-if (*test_pointer != 0xAD10AD10CAFEBEEFULL)
-    hcf();
-
-// Remove the mapping.
-if (!vmm_unmap_page(test_virtual))
-    hcf();
-
-// Verify that the mapping no longer exists.
-if (vmm_translate(test_virtual, &test_translated)) {
-    hcf();
-}
-
-// Free the physical page.
-if (!pmm_free(test_physical)) {
-    hcf();
-}
-
-serial_print("DEBUG: VMM mapping test passed\r\n");
-
-if (!vmm_is_initialized()) {
-    hcf();
-}
-
-serial_print("DEBUG: VMM initialization check passed\r\n");
 
     logs[1].state = ADI_LOG_OK;
     logs[1].text = "Physical memory manager initialized";
@@ -495,49 +425,6 @@ serial_print("DEBUG: VMM initialization check passed\r\n");
 
     fb_blit_rgb32(boot.back);
 
-
-    // ==============================================
-    // 15. Test Physical Page Allocation
-    // ==============================================
-
-    uint64_t free_before = pmm_get_free_pages();
-
-    uint64_t page1 = pmm_alloc();
-    uint64_t page2 = pmm_alloc();
-    uint64_t page3 = pmm_alloc();
-
-    if (page1 == 0 || page2 == 0 || page3 == 0)
-        hcf();
-
-    if (page1 % 4096 != 0 ||
-        page2 % 4096 != 0 ||
-        page3 % 4096 != 0)
-        hcf();
-
-    if (page1 == page2 ||
-        page2 == page3 ||
-        page1 == page3)
-        hcf();
-
-    if (!pmm_free(page2))
-        hcf();
-
-    if (!pmm_free(page1))
-        hcf();
-
-    if (!pmm_free(page3))
-        hcf();
-
-    if (pmm_free(page1))
-        hcf();
-
-    if (pmm_free(page2 + 1))
-        hcf();
-
-    if (pmm_get_free_pages() != free_before)
-        hcf();
-
-    serial_print("DEBUG: PMM allocation tests passed\r\n");
 
 
     // ==============================================
