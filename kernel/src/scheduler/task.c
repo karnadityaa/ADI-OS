@@ -1,5 +1,6 @@
 #include "task.h"
 #include "sched.h"
+#include "irqlock.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -214,7 +215,7 @@ static void initialize_task_stack(task_t *task)
 // Create a task
 // ==============================================
 
-task_t *task_create(void (*entry)(void))
+static task_t *create_locked(void (*entry)(void))
 {
     if (!initialized || entry == NULL)
         return NULL;
@@ -277,7 +278,7 @@ task_t *task_create(void (*entry)(void))
 // Destroy an inactive task
 // ==============================================
 
-bool task_destroy(task_t *task)
+static bool destroy_locked(task_t *task)
 {
     if (!initialized || task == NULL)
         return false;
@@ -309,6 +310,23 @@ bool task_destroy(task_t *task)
     task_count--;
 
     return true;
+}
+
+
+task_t *task_create(void (*entry)(void))
+{
+    uint64_t flags = irq_save();
+    task_t *task = create_locked(entry);
+    irq_restore(flags);
+    return task;
+}
+
+bool task_destroy(task_t *task)
+{
+    uint64_t flags = irq_save();
+    bool result = destroy_locked(task);
+    irq_restore(flags);
+    return result;
 }
 
 

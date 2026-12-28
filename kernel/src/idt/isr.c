@@ -1,4 +1,5 @@
 
+#include "../scheduler/sched.h"
 #include "interrupts.h"
 #include "drivers/serial.h"
 #include "irq.h"
@@ -69,6 +70,7 @@ void isr_handler(struct interrupt_frame *frame)
     if (frame->vector == LAPIC_TIMER_VECTOR)
     {
         lapic_timer_handler();
+        scheduler_tick();
         return;
     }
 

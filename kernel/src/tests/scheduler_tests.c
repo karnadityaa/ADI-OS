@@ -5,6 +5,7 @@
 
 #include "scheduler/sched.h"
 #include "time/timekeeping.h"
+#include "drivers/serial.h"
 
 static volatile uint64_t task_a_counter = 0;
 static volatile uint64_t task_b_counter = 0;
@@ -98,6 +99,58 @@ static bool test_sleep_and_unblock(void)
 }
 
 
+static volatile uint64_t spin_count[2];
+static volatile uint64_t spin_switches[2];
+
+// Never yields: only the timer can take the CPU away.
+static void spin(int self)
+{
+    uint64_t end = uptime_ms() + 500;
+    uint64_t seen = spin_count[!self];
+
+    while (uptime_ms() < end)
+    {
+        spin_count[self]++;
+
+        if (spin_count[!self] != seen)
+        {
+            seen = spin_count[!self];
+            spin_switches[self]++;
+        }
+    }
+}
+
+static void spin_a(void) { spin(0); }
+static void spin_b(void) { spin(1); }
+
+static bool test_preemption(void)
+{
+    spin_count[0] = spin_count[1] = 0;
+    spin_switches[0] = spin_switches[1] = 0;
+
+    task_t *a = task_create(spin_a);
+    task_t *b = task_create(spin_b);
+
+    if (!scheduler_add_task(a) || !scheduler_add_task(b))
+        return false;
+
+    scheduler_start();
+
+    // Each must have seen the other make progress several times.
+    bool success = spin_switches[0] >= 3 && spin_switches[1] >= 3;
+
+    success = scheduler_remove_task(a) && success;
+    success = scheduler_remove_task(b) && success;
+    success = task_destroy(a) && success;
+    success = task_destroy(b) && success;
+
+    if (success)
+        serial_print("DEBUG: Preemption test passed\r\n");
+
+    return success;
+}
+
+
 // ==============================================
 // Run cooperative scheduler tests
 // ==============================================
@@ -176,5 +229,5 @@ bool scheduler_tests_run(void)
     if (!task_destroy(task_b))
         success = false;
 
-    return success && test_sleep_and_unblock();
+    return success && test_sleep_and_unblock() && test_preemption();
 }

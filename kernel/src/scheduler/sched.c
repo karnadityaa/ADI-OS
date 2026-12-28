@@ -3,6 +3,7 @@
 #include <stddef.h>
 
 #include "context_switch.h"
+#include "irqlock.h"
 #include "../drivers/lapic_timer.h"
 
 static task_t *registered_tasks[TASK_MAX_COUNT];
@@ -14,6 +15,19 @@ static task_t *current_task = NULL;
 static uint64_t bootstrap_rsp = 0;
 
 static bool initialized = false;
+
+// Runs when every task is waiting. Not in the registry.
+static task_t *idle_task = NULL;
+
+#define TIME_SLICE_TICKS 5   // 50 ms at 100 Hz
+static uint64_t slice_ticks = 0;
+static uint64_t next_slot = 0;
+
+static void idle_loop(void)
+{
+    for (;;)
+        __asm__ volatile ("sti; hlt" ::: "memory");
+}
 
 
 // ==============================================
@@ -35,6 +49,11 @@ bool scheduler_init(void)
     current_task = NULL;
     bootstrap_rsp = 0;
 
+    idle_task = task_create(idle_loop);
+
+    if (idle_task == NULL)
+        return false;
+
     initialized = true;
 
     return true;
@@ -45,7 +64,7 @@ bool scheduler_init(void)
 // Register a newly created task
 // ==============================================
 
-bool scheduler_add_task(task_t *task)
+static bool add_task_locked(task_t *task)
 {
     if (!initialized || task == NULL)
         return false;
@@ -73,7 +92,7 @@ bool scheduler_add_task(task_t *task)
 // Remove an inactive task from the scheduler
 // ==============================================
 
-bool scheduler_remove_task(task_t *task)
+static bool remove_task_locked(task_t *task)
 {
     if (!initialized || task == NULL)
         return false;
@@ -108,35 +127,20 @@ bool scheduler_remove_task(task_t *task)
 
 
 // ==============================================
-// Find the index of the current task
+// Select the next runnable task (round robin)
 // ==============================================
 
-static uint64_t current_task_index(void)
-{
-    for (uint64_t i = 0; i < registered_count; i++)
-    {
-        if (registered_tasks[i] == current_task)
-            return i;
-    }
-
-    return registered_count;
-}
-
-
-// ==============================================
-// Select the next runnable task
-// ==============================================
-
-static task_t *select_next_task(uint64_t start_index)
+static task_t *select_next_task(void)
 {
     for (uint64_t offset = 0; offset < registered_count; offset++)
     {
-        task_t *candidate =
-            registered_tasks[(start_index + offset) % registered_count];
+        uint64_t index = (next_slot + offset) % registered_count;
+        task_t *candidate = registered_tasks[index];
 
         if (candidate->state == TASK_NEW ||
             candidate->state == TASK_READY)
         {
+            next_slot = index + 1;
             return candidate;
         }
     }
@@ -168,153 +172,160 @@ static bool wake_sleepers(void)
 }
 
 // ==============================================
-// Start scheduling from the bootstrap context
+// Public entry points. Interrupts stay off while
+// scheduler data changes. context_switch() saves
+// RFLAGS, so each task gets its own state back.
 // ==============================================
+
+bool scheduler_add_task(task_t *task)
+{
+    uint64_t flags = irq_save();
+    bool result = add_task_locked(task);
+    irq_restore(flags);
+    return result;
+}
+
+bool scheduler_remove_task(task_t *task)
+{
+    uint64_t flags = irq_save();
+    bool result = remove_task_locked(task);
+    irq_restore(flags);
+    return result;
+}
+
+// Call with interrupts disabled.
+static void switch_to(task_t *next)
+{
+    task_t *previous = current_task;
+
+    slice_ticks = 0;
+    next->state = TASK_RUNNING;
+    current_task = next;
+
+    if (next != previous)
+        context_switch(&previous->saved_rsp, next->saved_rsp);
+}
+
+// Call with interrupts disabled, after setting the current state.
+static void schedule_current(void)
+{
+    task_t *previous = current_task;
+    bool sleeping = wake_sleepers();
+    task_t *next = select_next_task();
+
+    if (next == NULL)
+    {
+        if (previous != idle_task && previous->state == TASK_READY)
+            next = previous;
+        else if (sleeping)
+            next = idle_task;
+    }
+
+    if (next != NULL)
+    {
+        switch_to(next);
+        return;
+    }
+
+    // Nothing left to wait for: return to the bootstrap context.
+    current_task = NULL;
+    context_switch(&previous->saved_rsp, bootstrap_rsp);
+}
 
 void scheduler_start(void)
 {
-    if (!initialized || current_task != NULL)
-        return;
+    uint64_t flags = irq_save();
 
-    task_t *next = select_next_task(0);
+    if (initialized && current_task == NULL)
+    {
+        next_slot = 0;
+        task_t *next = select_next_task();
 
-    if (next == NULL)
-        return;
+        if (next != NULL)
+        {
+            slice_ticks = 0;
+            next->state = TASK_RUNNING;
+            current_task = next;
+            context_switch(&bootstrap_rsp, next->saved_rsp);
+        }
+    }
 
-    next->state = TASK_RUNNING;
-    current_task = next;
-
-    // Save the kernel's bootstrap stack and enter the first task.
-    context_switch(&bootstrap_rsp, next->saved_rsp);
+    irq_restore(flags);
 }
 
-
-// ==============================================
-// Schedule another task from the current task
-// ==============================================
-
-static void schedule_current(void)
+// Called by the timer interrupt, after the EOI.
+void scheduler_tick(void)
 {
     if (!initialized || current_task == NULL)
         return;
 
-    task_t *previous = current_task;
-
-    uint64_t previous_index = current_task_index();
-
-    if (previous_index == registered_count)
-        return;
-
-    task_t *next;
-
-    for (;;)
+    if (current_task != idle_task)
     {
-        bool sleeping = wake_sleepers();
+        if (++slice_ticks < TIME_SLICE_TICKS)
+            return;
 
-        // The search ends at the previous task, so others go first.
-        next = select_next_task(previous_index + 1);
-
-        if (next != NULL || !sleeping)
-            break;
-
-        // Idle until the next timer interrupt.
-        __asm__ volatile ("sti; hlt" ::: "memory");
+        current_task->state = TASK_READY;
     }
 
-    if (next == previous)
-    {
-        previous->state = TASK_RUNNING;
-        return;
-    }
-
-    if (next == NULL)
-    {
-        // No runnable task: return to the bootstrap context.
-        current_task = NULL;
-
-        context_switch(
-            &previous->saved_rsp,
-            bootstrap_rsp
-        );
-
-        return;
-    }
-
-    next->state = TASK_RUNNING;
-    current_task = next;
-
-    context_switch(
-        &previous->saved_rsp,
-        next->saved_rsp
-    );
+    schedule_current();
 }
 
+static void leave_current(task_state_t state)
+{
+    uint64_t flags = irq_save();
 
-// ==============================================
-// Cooperatively yield the CPU
-// ==============================================
+    if (initialized && current_task != NULL && current_task != idle_task)
+    {
+        current_task->state = state;
+        schedule_current();
+    }
+
+    irq_restore(flags);
+}
 
 void scheduler_yield(void)
 {
-    if (!initialized || current_task == NULL)
-        return;
-
-    current_task->state = TASK_READY;
-
-    schedule_current();
+    leave_current(TASK_READY);
 }
-
-
-// ==============================================
-// Block the currently running task
-// ==============================================
 
 void scheduler_block_current(void)
 {
-    if (!initialized || current_task == NULL)
-        return;
-
-    current_task->state = TASK_BLOCKED;
-
-    schedule_current();
+    leave_current(TASK_BLOCKED);
 }
-
-
 
 void scheduler_exit_current(void)
 {
-    if (current_task != NULL)
-    {
-        current_task->state = TASK_TERMINATED;
-        schedule_current();
-    }
+    leave_current(TASK_TERMINATED);
 
     for (;;)
         __asm__ volatile ("cli; hlt");
 }
 
-
 void scheduler_sleep_current(uint64_t ticks)
 {
-    if (!initialized || current_task == NULL)
-        return;
+    uint64_t flags = irq_save();
 
-    current_task->wake_tick = lapic_timer_get_ticks() + ticks;
-    current_task->state = TASK_SLEEPING;
+    if (initialized && current_task != NULL && current_task != idle_task)
+    {
+        current_task->wake_tick = lapic_timer_get_ticks() + ticks;
+        current_task->state = TASK_SLEEPING;
+        schedule_current();
+    }
 
-    schedule_current();
+    irq_restore(flags);
 }
 
 bool scheduler_unblock(task_t *task)
 {
-    if (!initialized || task == NULL || !task->registered ||
-        task->state != TASK_BLOCKED)
-    {
-        return false;
-    }
+    uint64_t flags = irq_save();
+    bool result = initialized && task != NULL && task->registered &&
+        task->state == TASK_BLOCKED;
 
-    task->state = TASK_READY;
-    return true;
+    if (result)
+        task->state = TASK_READY;
+
+    irq_restore(flags);
+    return result;
 }
 
 

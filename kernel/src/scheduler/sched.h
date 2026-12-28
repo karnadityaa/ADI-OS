@@ -12,6 +12,7 @@ bool scheduler_remove_task(task_t *task);
 
 void scheduler_start(void);
 void scheduler_yield(void);
+void scheduler_tick(void);
 void scheduler_block_current(void);
 void scheduler_exit_current(void);
 void scheduler_sleep_current(uint64_t ticks);
