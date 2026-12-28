@@ -17,6 +17,7 @@
 #include "drivers/lapic.h"
 #include "drivers/lapic_timer.h"
 #include "tests/memory_tests.h"
+#include "time/timekeeping.h"
 
 #define MAX_WIDTH  1920
 #define MAX_HEIGHT 1080
@@ -474,24 +475,19 @@ void kmain(void)
     serial_print("ADI-OS: PIT IRQ0 masked\r\n");
 
     // ==============================================
-    // 18. Local APIC Timer Test
+    // 18. Kernel Timekeeping Test
     // ==============================================
 
-    uint64_t last_reported_tick = 0;
+    serial_print("ADI-OS: Kernel timekeeping started\r\n");
 
     for (;;)
     {
-        __asm__ volatile ("hlt");
+        sleep_ms(1000);
 
-        uint64_t current_ticks = lapic_timer_get_ticks();
+        uint64_t elapsed_ms = uptime_ms();
 
-        if (current_ticks >= last_reported_tick + 100)
-        {
-            last_reported_tick = current_ticks;
-
-            serial_print("APIC ticks: ");
-            serial_print_hex(current_ticks);
-            serial_print("\r\n");
-        }
+        serial_print("ADI-OS uptime (ms): ");
+        serial_print_hex(elapsed_ms);
+        serial_print("\r\n");
     }
 }
