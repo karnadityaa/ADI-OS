@@ -1,0 +1,327 @@
+#include "task.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "memory/pmm.h"
+#include "memory/vmm.h"
+#include "memory.h"
+#define PAGE_SIZE 4096ULL
+
+#define PAGE_PRESENT  (1ULL << 0)
+#define PAGE_WRITABLE (1ULL << 1)
+
+#define TASK_STACK_REGION 0x0000600000000000ULL
+
+#define TASK_STACK_SLOT_SIZE \
+    ((TASK_STACK_PAGES + 1ULL) * PAGE_SIZE)
+
+static task_t tasks[TASK_MAX_COUNT];
+
+static bool slot_used[TASK_MAX_COUNT];
+
+static uint64_t next_task_id = 1;
+
+static uint64_t task_count = 0;
+
+static bool initialized = false;
+
+
+// ==============================================
+// Initialize task subsystem
+// ==============================================
+
+bool task_system_init(void)
+{
+    if (initialized)
+        return true;
+
+    if (!vmm_is_initialized())
+        return false;
+
+    for (uint64_t i = 0; i < TASK_MAX_COUNT; i++)
+    {
+        tasks[i] = (task_t){0};
+        slot_used[i] = false;
+    }
+
+    next_task_id = 1;
+    task_count = 0;
+
+    initialized = true;
+
+    return true;
+}
+
+
+// ==============================================
+// Release a partially or fully allocated stack
+// ==============================================
+
+static bool release_stack(task_t *task)
+{
+    if (task == NULL)
+        return false;
+
+    bool success = true;
+
+    for (uint64_t i = 0; i < TASK_STACK_PAGES; i++)
+    {
+        if (task->physical_pages[i] == 0)
+            continue;
+
+        uint64_t virtual_address =
+            task->stack_base + i * PAGE_SIZE;
+
+        if (task->mapped_pages[i])
+        {
+            if (!vmm_unmap_page(virtual_address))
+            {
+                success = false;
+                continue;
+            }
+
+            task->mapped_pages[i] = false;
+        }
+
+        if (!pmm_free(task->physical_pages[i]))
+        {
+            success = false;
+            continue;
+        }
+
+        task->physical_pages[i] = 0;
+    }
+
+    return success;
+}
+
+
+// ==============================================
+// Allocate and map a kernel stack
+// ==============================================
+
+static bool allocate_stack(task_t *task, uint64_t slot)
+{
+    if (task == NULL || slot >= TASK_MAX_COUNT)
+        return false;
+
+    uint64_t slot_base =
+        TASK_STACK_REGION + slot * TASK_STACK_SLOT_SIZE;
+
+    // Leave the first page unmapped as the lower guard page.
+    uint64_t stack_base = slot_base + PAGE_SIZE;
+
+    // Verify the guard page and all four stack pages are unmapped.
+    for (uint64_t i = 0; i <= TASK_STACK_PAGES; i++)
+    {
+        uint64_t physical_address;
+
+        if (vmm_translate(
+                slot_base + i * PAGE_SIZE,
+                &physical_address))
+        {
+            return false;
+        }
+    }
+
+    task->stack_base = stack_base;
+
+    task->stack_top =
+        stack_base + TASK_STACK_SIZE;
+
+    // Allocate and map four physical pages.
+    for (uint64_t i = 0; i < TASK_STACK_PAGES; i++)
+    {
+        uint64_t physical_address = pmm_alloc();
+
+        if (physical_address == 0)
+        {
+            release_stack(task);
+            return false;
+        }
+
+        task->physical_pages[i] = physical_address;
+
+        uint64_t virtual_address =
+            stack_base + i * PAGE_SIZE;
+
+        if (!vmm_map_page(
+                virtual_address,
+                physical_address,
+                PAGE_PRESENT | PAGE_WRITABLE))
+        {
+            release_stack(task);
+            return false;
+        }
+
+        task->mapped_pages[i] = true;
+
+        // Clear the newly allocated stack page.
+        memset(
+            (void *)(uintptr_t)virtual_address,
+            0,
+            PAGE_SIZE
+        );
+    }
+
+    return true;
+}
+
+// ==============================================
+// Temporary trampoline for a returning task
+// ==============================================
+
+static __attribute__((noreturn, naked))
+void task_return_trampoline(void)
+{
+    __asm__(
+        "cli\n"
+        "1:\n"
+        "hlt\n"
+        "jmp 1b\n"
+    );
+}
+
+
+// ==============================================
+// Construct the initial CPU context
+// ==============================================
+
+static void initialize_task_stack(task_t *task)
+{
+    uint64_t *stack =
+        (uint64_t *)(uintptr_t)task->stack_top;
+
+    // Reserve eight 64-bit entries at the top of the stack.
+    stack -= 8;
+
+    // Callee-saved registers: initially zero.
+    stack[0] = 0; // R15
+    stack[1] = 0; // R14
+    stack[2] = 0; // R13
+    stack[3] = 0; // R12
+    stack[4] = 0; // RBP
+    stack[5] = 0; // RBX
+
+    // First instruction executed after context_switch().
+    stack[6] = (uint64_t)(uintptr_t)task->entry;
+
+    // Return address if the task function finishes.
+    stack[7] = (uint64_t)(uintptr_t)task_return_trampoline;
+
+    task->saved_rsp = (uint64_t)(uintptr_t)stack;
+}
+
+
+// ==============================================
+// Create a task
+// ==============================================
+
+task_t *task_create(void (*entry)(void))
+{
+    if (!initialized || entry == NULL)
+        return NULL;
+
+    if (task_count >= TASK_MAX_COUNT)
+        return NULL;
+
+    uint64_t slot = TASK_MAX_COUNT;
+
+    for (uint64_t i = 0; i < TASK_MAX_COUNT; i++)
+    {
+        if (!slot_used[i])
+        {
+            slot = i;
+            break;
+        }
+    }
+
+    if (slot == TASK_MAX_COUNT)
+        return NULL;
+
+    task_t *task = &tasks[slot];
+
+    *task = (task_t){0};
+
+    if (!allocate_stack(task, slot))
+    {
+        if (task->physical_pages[0] != 0 ||
+            task->physical_pages[1] != 0 ||
+            task->physical_pages[2] != 0 ||
+            task->physical_pages[3] != 0)
+        {
+            // Keep the slot reserved if cleanup was incomplete.
+            slot_used[slot] = true;
+            task_count++;
+        }
+        else
+        {
+            *task = (task_t){0};
+        }
+
+        return NULL;
+    }
+
+
+    task->id = next_task_id++;
+    task->state = TASK_NEW;
+    task->entry = entry;
+
+    initialize_task_stack(task);
+
+    slot_used[slot] = true;
+    task_count++;
+
+    return task;
+}
+
+
+// ==============================================
+// Destroy an inactive task
+// ==============================================
+
+bool task_destroy(task_t *task)
+{
+    if (!initialized || task == NULL)
+        return false;
+
+    uint64_t slot = TASK_MAX_COUNT;
+
+    for (uint64_t i = 0; i < TASK_MAX_COUNT; i++)
+    {
+        if (&tasks[i] == task)
+        {
+            slot = i;
+            break;
+        }
+    }
+
+    if (slot == TASK_MAX_COUNT || !slot_used[slot])
+        return false;
+
+    // Do not release a stack while its task is running.
+    if (task->state == TASK_RUNNING)
+        return false;
+
+    if (!release_stack(task))
+        return false;
+
+    *task = (task_t){0};
+
+    slot_used[slot] = false;
+    task_count--;
+
+    return true;
+}
+
+
+// ==============================================
+// Get number of allocated tasks
+// ==============================================
+
+uint64_t task_get_count(void)
+{
+    return task_count;
+}
+

@@ -19,6 +19,7 @@
 #include "tests/memory_tests.h"
 #include "time/timekeeping.h"
 #include "tests/time_tests.h"
+#include "tests/scheduler_tests.h"
 
 #define MAX_WIDTH  1920
 #define MAX_HEIGHT 1080
@@ -481,13 +482,26 @@ void kmain(void)
 
     if (!time_tests_run())
     {
-        serial_print("ERROR: Kernel timekeeping tests failed\\r\\n");
+        serial_print("ERROR: Kernel timekeeping tests failed\r\n");
         hcf();
     }
 
+    // ==============================================
+    // 19. Run Cooperative Scheduler Tests
+    // ==============================================
+
+    serial_print("ADI-OS: Starting scheduler tests\r\n");
+
+    if (!scheduler_tests_run())
+    {
+        serial_print("ERROR: Scheduler tests failed\r\n");
+        hcf();
+    }
+
+    serial_print("DEBUG: Scheduler round-robin tests passed\r\n");
 
     // ==============================================
-    // 19. Kernel Uptime Monitor
+    // 20. Kernel Uptime Monitor
     // ==============================================
 
     serial_print("ADI-OS: Kernel timekeeping started\r\n");

@@ -1,0 +1,48 @@
+#ifndef TASK_H
+#define TASK_H
+
+#include <stdint.h>
+#include <stdbool.h>
+
+#define TASK_MAX_COUNT       16
+#define TASK_STACK_PAGES     4
+#define TASK_STACK_SIZE      (TASK_STACK_PAGES * 4096ULL)
+
+typedef enum
+{
+    TASK_UNUSED = 0,
+    TASK_NEW,
+    TASK_READY,
+    TASK_RUNNING,
+    TASK_BLOCKED,
+    TASK_TERMINATED
+} task_state_t;
+
+typedef struct task
+{
+    uint64_t id;
+
+    task_state_t state;
+
+    void (*entry)(void);
+
+    uint64_t stack_base;
+    uint64_t stack_top;
+
+    uint64_t saved_rsp;
+
+    uint64_t physical_pages[TASK_STACK_PAGES];
+    
+    bool mapped_pages[TASK_STACK_PAGES];
+
+} task_t;
+
+bool task_system_init(void);
+
+task_t *task_create(void (*entry)(void));
+
+bool task_destroy(task_t *task);
+
+uint64_t task_get_count(void);
+
+#endif
