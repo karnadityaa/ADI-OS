@@ -67,6 +67,7 @@ ISR_NOERR 44
 ISR_NOERR 45
 ISR_NOERR 46
 ISR_NOERR 47
+ISR_NOERR 48
 
 isr_common:
     # Save general-purpose registers.
@@ -174,5 +175,6 @@ isr_stub_table:
     .quad isr45
     .quad isr46
     .quad isr47
+    .quad isr48
 
 .section .note.GNU-stack,"",@progbits

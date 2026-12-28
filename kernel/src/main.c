@@ -15,6 +15,7 @@
 #include "drivers/pic.h"
 #include "drivers/pit.h"
 #include "drivers/lapic.h"
+#include "drivers/lapic_timer.h"
 
 #define MAX_WIDTH  1920
 #define MAX_HEIGHT 1080
@@ -336,7 +337,6 @@ void kmain(void)
 
                 uint64_t pt_index =
                     (pml4_virtual >> 12) & 0x1FFULL;
-                uint64_t pt_entry = pt[pt_index];
             }
         }
     }
@@ -572,21 +572,36 @@ serial_print("DEBUG: VMM initialization check passed\r\n");
 
     serial_print("ADI-OS: Hardware interrupts enabled\r\n");
 
+    if (!lapic_timer_init(100))
+    {
+        serial_print("ERROR: Local APIC timer initialization failed\r\n");
+        hcf();
+    }
+
+    serial_print("ADI-OS: Local APIC timer initialized at 100 Hz\r\n");
+
+    // Disable legacy PIT IRQ0 after APIC calibration.
+    pic_set_mask(0);
+
+    serial_print("ADI-OS: PIT IRQ0 masked\r\n");
+
     // ==============================================
-    // 18. PIT Interrupt Test
+    // 18. Local APIC Timer Test
     // ==============================================
 
     uint64_t last_reported_tick = 0;
 
-    for (;;) {
+    for (;;)
+    {
         __asm__ volatile ("hlt");
 
-        uint64_t current_ticks = pit_get_ticks();
+        uint64_t current_ticks = lapic_timer_get_ticks();
 
-        if (current_ticks >= last_reported_tick + 100) {
+        if (current_ticks >= last_reported_tick + 100)
+        {
             last_reported_tick = current_ticks;
 
-            serial_print("PIT ticks: ");
+            serial_print("APIC ticks: ");
             serial_print_hex(current_ticks);
             serial_print("\r\n");
         }

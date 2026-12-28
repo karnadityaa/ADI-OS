@@ -15,6 +15,8 @@
 
 #define LAPIC_MMIO_FLAGS    0x1BULL
 
+#define LAPIC_EOI 0x0B0
+
 static volatile uint32_t *lapic_base = 0;
 
 /*
@@ -109,3 +111,10 @@ void lapic_write(uint32_t offset, uint32_t value)
     lapic_base[offset / sizeof(uint32_t)] = value;
 }
 
+/*
+ * Send End Of Interrupt to the Local APIC.
+ */
+void lapic_send_eoi(void)
+{
+    lapic_write(LAPIC_EOI, 0);
+}

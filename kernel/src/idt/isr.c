@@ -3,6 +3,7 @@
 #include "drivers/serial.h"
 #include "irq.h"
 #include "drivers/pic.h"
+#include "drivers/lapic_timer.h"
 
 static const char *exception_names[32] =
 {
@@ -57,6 +58,13 @@ void isr_handler(struct interrupt_frame *frame)
         irq_dispatch(frame);
         pic_send_eoi(irq);
 
+        return;
+    }
+
+    // Local APIC timer interrupt: vector 48.
+    if (frame->vector == LAPIC_TIMER_VECTOR)
+    {
+        lapic_timer_handler();
         return;
     }
 
