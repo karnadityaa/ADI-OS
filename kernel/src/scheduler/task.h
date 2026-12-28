@@ -15,7 +15,8 @@ typedef enum
     TASK_READY,
     TASK_RUNNING,
     TASK_BLOCKED,
-    TASK_TERMINATED
+    TASK_TERMINATED,
+    TASK_SLEEPING
 } task_state_t;
 
 typedef struct task
@@ -25,6 +26,8 @@ typedef struct task
     task_state_t state;
 
     bool registered;
+
+    uint64_t wake_tick;
 
     void (*entry)(void);
 

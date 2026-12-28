@@ -3,6 +3,7 @@
 #include <stddef.h>
 
 #include "context_switch.h"
+#include "../drivers/lapic_timer.h"
 
 static task_t *registered_tasks[TASK_MAX_COUNT];
 
@@ -126,23 +127,12 @@ static uint64_t current_task_index(void)
 // Select the next runnable task
 // ==============================================
 
-static task_t *select_next_task(
-    uint64_t start_index,
-    task_t *excluded_task
-)
+static task_t *select_next_task(uint64_t start_index)
 {
-    if (registered_count == 0)
-        return NULL;
-
     for (uint64_t offset = 0; offset < registered_count; offset++)
     {
-        uint64_t index =
-            (start_index + offset) % registered_count;
-
-        task_t *candidate = registered_tasks[index];
-
-        if (candidate == NULL || candidate == excluded_task)
-            continue;
+        task_t *candidate =
+            registered_tasks[(start_index + offset) % registered_count];
 
         if (candidate->state == TASK_NEW ||
             candidate->state == TASK_READY)
@@ -154,6 +144,29 @@ static task_t *select_next_task(
     return NULL;
 }
 
+// Make tasks whose sleep has ended runnable.
+// Returns true if any task is still sleeping.
+static bool wake_sleepers(void)
+{
+    uint64_t now = lapic_timer_get_ticks();
+    bool still_sleeping = false;
+
+    for (uint64_t i = 0; i < registered_count; i++)
+    {
+        task_t *task = registered_tasks[i];
+
+        if (task->state != TASK_SLEEPING)
+            continue;
+
+        if (now >= task->wake_tick)
+            task->state = TASK_READY;
+        else
+            still_sleeping = true;
+    }
+
+    return still_sleeping;
+}
+
 // ==============================================
 // Start scheduling from the bootstrap context
 // ==============================================
@@ -163,7 +176,7 @@ void scheduler_start(void)
     if (!initialized || current_task != NULL)
         return;
 
-    task_t *next = select_next_task(0, NULL);
+    task_t *next = select_next_task(0);
 
     if (next == NULL)
         return;
@@ -192,14 +205,24 @@ static void schedule_current(void)
     if (previous_index == registered_count)
         return;
 
-    uint64_t next_index =
-        (previous_index + 1) % registered_count;
+    task_t *next;
 
-    task_t *next = select_next_task(next_index, previous);
-
-    if (next == NULL && previous->state == TASK_READY)
+    for (;;)
     {
-        // Nobody else to run: carry on.
+        bool sleeping = wake_sleepers();
+
+        // The search ends at the previous task, so others go first.
+        next = select_next_task(previous_index + 1);
+
+        if (next != NULL || !sleeping)
+            break;
+
+        // Idle until the next timer interrupt.
+        __asm__ volatile ("sti; hlt" ::: "memory");
+    }
+
+    if (next == previous)
+    {
         previous->state = TASK_RUNNING;
         return;
     }
@@ -268,6 +291,30 @@ void scheduler_exit_current(void)
 
     for (;;)
         __asm__ volatile ("cli; hlt");
+}
+
+
+void scheduler_sleep_current(uint64_t ticks)
+{
+    if (!initialized || current_task == NULL)
+        return;
+
+    current_task->wake_tick = lapic_timer_get_ticks() + ticks;
+    current_task->state = TASK_SLEEPING;
+
+    schedule_current();
+}
+
+bool scheduler_unblock(task_t *task)
+{
+    if (!initialized || task == NULL || !task->registered ||
+        task->state != TASK_BLOCKED)
+    {
+        return false;
+    }
+
+    task->state = TASK_READY;
+    return true;
 }
 
 

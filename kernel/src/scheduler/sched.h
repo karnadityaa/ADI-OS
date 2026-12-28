@@ -14,6 +14,8 @@ void scheduler_start(void);
 void scheduler_yield(void);
 void scheduler_block_current(void);
 void scheduler_exit_current(void);
+void scheduler_sleep_current(uint64_t ticks);
+bool scheduler_unblock(task_t *task);
 
 task_t *scheduler_get_current(void);
 

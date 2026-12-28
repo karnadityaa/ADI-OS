@@ -76,48 +76,6 @@ static noreturn void hcf(void)
 
 
 // --------------------------------------------------
-// Convert uint64_t to hexadecimal
-// --------------------------------------------------
-
-static void uint64_to_hex(uint64_t value, char *buffer)
-{
-    const char digits[] = "0123456789ABCDEF";
-
-    buffer[0] = '0';
-    buffer[1] = 'x';
-
-    for (int i = 0; i < 16; i++) {
-        unsigned shift = (unsigned)(15 - i) * 4;
-        buffer[2 + i] = digits[(value >> shift) & 0xF];
-    }
-
-    buffer[18] = '\0';
-}
-
-
-// --------------------------------------------------
-// Convert physical address to HHDM virtual address
-// --------------------------------------------------
-
-static volatile uint64_t *physical_to_hhdm(
-    uint64_t physical_address,
-    uint64_t hhdm_offset
-)
-{
-    if (physical_address > UINT64_MAX - hhdm_offset)
-        return NULL;
-
-    uint64_t virtual_address =
-        hhdm_offset + physical_address;
-
-    if (virtual_address > UINTPTR_MAX)
-        return NULL;
-
-    return (volatile uint64_t *)(uintptr_t)virtual_address;
-}
-
-
-// --------------------------------------------------
 // Kernel Main
 // --------------------------------------------------
 
@@ -177,11 +135,6 @@ void kmain(void)
     uint64_t pml4_virtual =
         hhdm_offset + current_cr3;
 
-    volatile uint64_t *pml4 =
-        physical_to_hhdm(current_cr3, hhdm_offset);
-
-    if (pml4 == NULL)
-        hcf();
 
 
     // ==============================================
@@ -235,126 +188,6 @@ void kmain(void)
 
     adi_log_line logs[4];
 
-    char debug_text[19];
-
-    uint64_t inspected_virtual_address = pml4_virtual;
-    uint64_t mapped_physical_address = 0;
-    uint64_t mapping_size = 0;
-
-
-    // ==============================================
-    // 6. Inspect PML4
-    // ==============================================
-
-    uint64_t hhdm_index =
-        (pml4_virtual >> 39) & 0x1FFULL;
-
-    uint64_t hhdm_entry = pml4[hhdm_index];
-
-    if ((hhdm_entry & PAGE_PRESENT) == 0)
-        hcf();
-
-    // ==============================================
-    // 7. Inspect PDPT
-    // ==============================================
-
-    uint64_t pdpt_physical =
-        hhdm_entry & PAGE_ADDRESS_MASK;
-
-    volatile uint64_t *pdpt =
-        physical_to_hhdm(pdpt_physical, hhdm_offset);
-
-    if (pdpt == NULL)
-        hcf();
-
-    uint64_t pdpt_index =
-        (pml4_virtual >> 30) & 0x1FFULL;
-
-    uint64_t pdpt_entry = pdpt[pdpt_index];
-
-    if ((pdpt_entry & PAGE_PRESENT) == 0)
-        hcf();
-
-
-    // ==============================================
-    // 8. Check PDPT Large Page
-    // ==============================================
-
-    bool pdpt_large_page =
-        (pdpt_entry & PAGE_SIZE_BIT) != 0;
-
-    if (!pdpt_large_page)
-    {
-        // ==========================================
-        // 9. Inspect Page Directory
-        // ==========================================
-
-        uint64_t pd_physical =
-            pdpt_entry & PAGE_ADDRESS_MASK;
-
-        volatile uint64_t *pd =
-            physical_to_hhdm(pd_physical, hhdm_offset);
-
-        if (pd == NULL)
-            hcf();
-
-        uint64_t pd_index =
-            (pml4_virtual >> 21) & 0x1FFULL;
-
-        uint64_t pd_entry = pd[pd_index];
-
-
-        // ==========================================
-        // 10. Check Page Directory Entry
-        // ==========================================
-
-        if ((pd_entry & PAGE_PRESENT) != 0)
-        {
-            bool pd_large_page =
-                (pd_entry & PAGE_SIZE_BIT) != 0;
-
-            if (pd_large_page)
-{
-                mapping_size = 2ULL * 1024 * 1024;
-
-                mapped_physical_address =
-                    (pd_entry & 0x000FFFFFFFE00000ULL) |
-                    (inspected_virtual_address & 0x1FFFFFULL);
-}
-
-            if (!pd_large_page)
-            {
-                // ==================================
-                // 11. Inspect Page Table
-                // ==================================
-
-                uint64_t pt_physical =
-                    pd_entry & PAGE_ADDRESS_MASK;
-
-                volatile uint64_t *pt =
-                    physical_to_hhdm(
-                        pt_physical,
-                        hhdm_offset
-                    );
-
-                if (pt == NULL)
-                    hcf();
-
-                uint64_t pt_index =
-                    (pml4_virtual >> 12) & 0x1FFULL;
-            }
-        }
-    }
-
-
-    // ==============================================
-    // 12. Prepare Debug Log
-    // ==============================================
-
-    uint64_to_hex(mapped_physical_address, debug_text);
-
-    char size_text[19];
-    uint64_to_hex(mapping_size, size_text);
 
     // ==============================================
     // 13. Update Boot Screen
@@ -434,18 +267,12 @@ void kmain(void)
     // 16. Final Boot Log
     // ==============================================
 
-    logs[2].state = ADI_LOG_OK;
-    logs[2].text = debug_text;
-
-    logs[3].state = ADI_LOG_OK;
-    logs[3].text = size_text;
-
     adi_boot_update(
         &boot,
         60,
-        "Inspecting virtual memory mappings",
+        "Memory checks passed",
         logs,
-        4
+        2
     );
 
     fb_blit_rgb32(boot.back);

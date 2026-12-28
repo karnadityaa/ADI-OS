@@ -11,6 +11,7 @@ context_switch:
     pushq %r13
     pushq %r14
     pushq %r15
+    pushfq
 
     # Save the current stack pointer.
     movq %rsp, (%rdi)
@@ -19,6 +20,7 @@ context_switch:
     movq %rsi, %rsp
 
     # Restore the new task's registers.
+    popfq
     popq %r15
     popq %r14
     popq %r13

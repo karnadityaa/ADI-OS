@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #include "scheduler/sched.h"
+#include "time/timekeeping.h"
 
 static volatile uint64_t task_a_counter = 0;
 static volatile uint64_t task_b_counter = 0;
@@ -51,6 +52,49 @@ static void scheduler_test_task_b(void)
     // A blocked task must never continue executing.
     for (;;)
         __asm__ volatile ("cli; hlt" ::: "memory");
+}
+
+
+static task_t *waiter;
+static volatile bool woken;
+static volatile bool wake_ok;
+
+static void waiter_task(void)
+{
+    scheduler_block_current();
+    woken = true;
+}
+
+static void sleeper_task(void)
+{
+    uint64_t before = uptime_ms();
+    sleep_ms(30);
+    wake_ok = uptime_ms() - before >= 30 && scheduler_unblock(waiter);
+}
+
+static bool test_sleep_and_unblock(void)
+{
+    woken = false;
+    wake_ok = false;
+
+    waiter = task_create(waiter_task);
+    task_t *sleeper = task_create(sleeper_task);
+
+    if (!scheduler_add_task(waiter) || !scheduler_add_task(sleeper))
+        return false;
+
+    scheduler_start();
+
+    bool success = woken && wake_ok &&
+        waiter->state == TASK_TERMINATED &&
+        sleeper->state == TASK_TERMINATED;
+
+    success = scheduler_remove_task(waiter) && success;
+    success = scheduler_remove_task(sleeper) && success;
+    success = task_destroy(waiter) && success;
+    success = task_destroy(sleeper) && success;
+
+    return success;
 }
 
 
@@ -132,5 +176,5 @@ bool scheduler_tests_run(void)
     if (!task_destroy(task_b))
         success = false;
 
-    return success;
+    return success && test_sleep_and_unblock();
 }

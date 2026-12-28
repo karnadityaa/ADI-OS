@@ -1,5 +1,7 @@
 #include "timekeeping.h"
+#include <stddef.h>
 #include "../drivers/lapic_timer.h"
+#include "../scheduler/sched.h"
 
 #include <stdint.h>
 
@@ -20,6 +22,12 @@ void sleep_ms(uint64_t milliseconds) {
         milliseconds / TIMER_TICK_MS +
         (milliseconds % TIMER_TICK_MS != 0) +
         1;  // the current tick is already partly over
+
+    // Inside a task, let other tasks run while we wait.
+    if (scheduler_get_current() != NULL) {
+        scheduler_sleep_current(required_ticks);
+        return;
+    }
 
     uint64_t start_ticks = lapic_timer_get_ticks();
 

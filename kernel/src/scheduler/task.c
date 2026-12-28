@@ -191,22 +191,20 @@ static void initialize_task_stack(task_t *task)
     uint64_t *stack =
         (uint64_t *)(uintptr_t)task->stack_top;
 
-    // Reserve eight 64-bit entries at the top of the stack.
-    stack -= 8;
+    // Nine entries keep the stack correctly aligned at entry.
+    stack -= 9;
 
-    // Callee-saved registers: initially zero.
-    stack[0] = 0; // R15
-    stack[1] = 0; // R14
-    stack[2] = 0; // R13
-    stack[3] = 0; // R12
-    stack[4] = 0; // RBP
-    stack[5] = 0; // RBX
+    stack[0] = 0x202; // RFLAGS: interrupts enabled
+
+    // R15, R14, R13, R12, RBP, RBX
+    for (int i = 1; i <= 6; i++)
+        stack[i] = 0;
 
     // First instruction executed after context_switch().
-    stack[6] = (uint64_t)(uintptr_t)task->entry;
+    stack[7] = (uint64_t)(uintptr_t)task->entry;
 
     // Return address if the task function finishes.
-    stack[7] = (uint64_t)(uintptr_t)task_return_trampoline;
+    stack[8] = (uint64_t)(uintptr_t)task_return_trampoline;
 
     task->saved_rsp = (uint64_t)(uintptr_t)stack;
 }
