@@ -68,6 +68,7 @@ ISR_NOERR 45
 ISR_NOERR 46
 ISR_NOERR 47
 ISR_NOERR 48
+ISR_NOERR 255
 
 isr_common:
     # Save general-purpose registers.

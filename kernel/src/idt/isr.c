@@ -50,6 +50,10 @@ void isr_handler(struct interrupt_frame *frame)
     if (frame == 0)
         return;
 
+    // Spurious APIC interrupt: no EOI.
+    if (frame->vector == 255)
+        return;
+
     // Hardware IRQs: vectors 32–47.
     if (frame->vector >= 32 && frame->vector < 48)
     {

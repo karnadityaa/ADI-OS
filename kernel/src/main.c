@@ -189,6 +189,8 @@ void kmain(void)
     irq_init();
     pic_init();
 
+    __asm__ volatile ("int $0xff");
+
     serial_print("DEBUG: GDT, IDT and PIC initialized\r\n");
 
 

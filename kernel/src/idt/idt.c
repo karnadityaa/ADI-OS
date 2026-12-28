@@ -30,6 +30,7 @@ static struct idt_entry idt[IDT_ENTRIES];
 static struct idt_pointer idtr;
 
 extern void *isr_stub_table[49];
+extern void isr255(void);
 
 static void idt_set_gate(
     uint8_t vector,
@@ -96,6 +97,9 @@ void idt_init(void)
 
     // Double fault runs on its own stack (IST1).
     idt[8].ist = 1;
+
+    // Local APIC spurious vector.
+    idt_set_gate(255, (uintptr_t)isr255);
 
     // Load IDT into CPU.
     idt_load(&idtr);
