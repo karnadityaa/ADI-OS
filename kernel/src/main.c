@@ -18,6 +18,7 @@
 #include "drivers/lapic_timer.h"
 #include "tests/memory_tests.h"
 #include "time/timekeeping.h"
+#include "tests/time_tests.h"
 
 #define MAX_WIDTH  1920
 #define MAX_HEIGHT 1080
@@ -475,7 +476,18 @@ void kmain(void)
     serial_print("ADI-OS: PIT IRQ0 masked\r\n");
 
     // ==============================================
-    // 18. Kernel Timekeeping Test
+    // 18. Run Kernel Timekeeping Tests
+    // ==============================================
+
+    if (!time_tests_run())
+    {
+        serial_print("ERROR: Kernel timekeeping tests failed\\r\\n");
+        hcf();
+    }
+
+
+    // ==============================================
+    // 19. Kernel Uptime Monitor
     // ==============================================
 
     serial_print("ADI-OS: Kernel timekeeping started\r\n");
