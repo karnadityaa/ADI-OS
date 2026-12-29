@@ -67,7 +67,7 @@ static void reaper_loop(void)
             {
                 if (remove_task_locked(task))
                 {
-                    if (!task_destroy(task))
+                    if (!task_destroy(task->id))
                     {
                         // Restore the task at its original registry position.
                         for (uint64_t j = registered_count; j > i; j--)
@@ -118,16 +118,39 @@ bool scheduler_init(void)
     next_slot = 0;
     slice_ticks = 0;
 
-    idle_task = task_create(idle_loop);
+    task_id_t idle_id = task_create(idle_loop);
 
-    if (idle_task == NULL)
+    if (idle_id == TASK_INVALID_ID)
         return false;
 
-    reaper_task = task_create(reaper_loop);
+    uint64_t flags = irq_save();
+    idle_task = task_lookup_locked(idle_id);
+    irq_restore(flags);
+
+    if (idle_task == NULL)
+    {
+        task_destroy(idle_id);
+        return false;
+    }
+
+    task_id_t reaper_id = task_create(reaper_loop);
+
+    if (reaper_id == TASK_INVALID_ID)
+    {
+        task_destroy(idle_id);
+        idle_task = NULL;
+        return false;
+    }
+
+    flags = irq_save();
+    reaper_task = task_lookup_locked(reaper_id);
+    irq_restore(flags);
 
     if (reaper_task == NULL)
     {
-        task_destroy(idle_task);
+        task_destroy(reaper_id);
+        task_destroy(idle_id);
+
         idle_task = NULL;
         return false;
     }
@@ -139,8 +162,8 @@ bool scheduler_init(void)
     {
         initialized = false;
 
-        task_destroy(reaper_task);
-        task_destroy(idle_task);
+        task_destroy(reaper_task->id);
+        task_destroy(idle_task->id);
 
         reaper_task = NULL;
         idle_task = NULL;
@@ -287,19 +310,27 @@ static bool has_live_tasks(void)
 // RFLAGS, so each task gets its own state back.
 // ==============================================
 
-bool scheduler_add_task(task_t *task)
+bool scheduler_add_task(task_id_t id)
 {
     uint64_t flags = irq_save();
+
+    task_t *task = task_lookup_locked(id);
     bool result = add_task_locked(task);
+
     irq_restore(flags);
+
     return result;
 }
 
-bool scheduler_remove_task(task_t *task)
+bool scheduler_remove_task(task_id_t id)
 {
     uint64_t flags = irq_save();
+
+    task_t *task = task_lookup_locked(id);
     bool result = remove_task_locked(task);
+
     irq_restore(flags);
+
     return result;
 }
 
@@ -446,16 +477,22 @@ void scheduler_sleep_current(uint64_t ticks)
     irq_restore(flags);
 }
 
-bool scheduler_unblock(task_t *task)
+bool scheduler_unblock(task_id_t id)
 {
     uint64_t flags = irq_save();
-    bool result = initialized && task != NULL && task->registered &&
+
+    task_t *task = task_lookup_locked(id);
+
+    bool result = initialized &&
+        task != NULL &&
+        task->registered &&
         task->state == TASK_BLOCKED;
 
     if (result)
         task->state = TASK_READY;
 
     irq_restore(flags);
+
     return result;
 }
 
@@ -464,7 +501,15 @@ bool scheduler_unblock(task_t *task)
 // Get the currently running task
 // ==============================================
 
-task_t *scheduler_get_current(void)
+task_id_t scheduler_get_current(void)
 {
-    return current_task;
+    uint64_t flags = irq_save();
+
+    task_id_t id = current_task != NULL
+        ? current_task->id
+        : TASK_INVALID_ID;
+
+    irq_restore(flags);
+
+    return id;
 }

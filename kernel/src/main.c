@@ -325,7 +325,6 @@ void kmain(void)
         hcf();
     }
 
-    serial_print("DEBUG: Scheduler round-robin tests passed\r\n");
 
     // ==============================================
     // 20. Kernel Uptime Monitor

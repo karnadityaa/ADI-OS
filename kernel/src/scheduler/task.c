@@ -8,6 +8,7 @@
 #include "memory/pmm.h"
 #include "memory/vmm.h"
 #include "memory.h"
+
 #define PAGE_SIZE 4096ULL
 
 #define PAGE_PRESENT  (1ULL << 0)
@@ -170,6 +171,7 @@ static bool allocate_stack(task_t *task, uint64_t slot)
     return true;
 }
 
+
 // ==============================================
 // Temporary trampoline for a returning task
 // ==============================================
@@ -212,16 +214,21 @@ static void initialize_task_stack(task_t *task)
 
 
 // ==============================================
-// Create a task
+// Create a task (internal)
 // ==============================================
 
-static task_t *create_locked(void (*entry)(void))
+static task_id_t create_locked(void (*entry)(void))
 {
     if (!initialized || entry == NULL)
-        return NULL;
+        return TASK_INVALID_ID;
 
     if (task_count >= TASK_MAX_COUNT)
-        return NULL;
+        return TASK_INVALID_ID;
+
+    // Zero is permanently reserved as the invalid ID.
+    // It also indicates that the ID space is exhausted.
+    if (next_task_id == TASK_INVALID_ID)
+        return TASK_INVALID_ID;
 
     uint64_t slot = TASK_MAX_COUNT;
 
@@ -235,7 +242,7 @@ static task_t *create_locked(void (*entry)(void))
     }
 
     if (slot == TASK_MAX_COUNT)
-        return NULL;
+        return TASK_INVALID_ID;
 
     task_t *task = &tasks[slot];
 
@@ -257,11 +264,18 @@ static task_t *create_locked(void (*entry)(void))
             *task = (task_t){0};
         }
 
-        return NULL;
+        return TASK_INVALID_ID;
     }
 
+    // Assign the ID only after successful stack allocation.
+    task->id = next_task_id;
 
-    task->id = next_task_id++;
+    // Never reuse IDs. Zero indicates permanent exhaustion.
+    if (next_task_id == UINT64_MAX)
+        next_task_id = TASK_INVALID_ID;
+    else
+        next_task_id++;
+
     task->state = TASK_NEW;
     task->entry = entry;
 
@@ -270,12 +284,32 @@ static task_t *create_locked(void (*entry)(void))
     slot_used[slot] = true;
     task_count++;
 
-    return task;
+    return task->id;
 }
 
 
 // ==============================================
-// Destroy an inactive task
+// Look up a task by ID
+// Caller must provide IRQ protection.
+// ==============================================
+
+task_t *task_lookup_locked(task_id_t id)
+{
+    if (!initialized || id == TASK_INVALID_ID)
+        return NULL;
+
+    for (uint64_t i = 0; i < TASK_MAX_COUNT; i++)
+    {
+        if (slot_used[i] && tasks[i].id == id)
+            return &tasks[i];
+    }
+
+    return NULL;
+}
+
+
+// ==============================================
+// Destroy an inactive task (internal)
 // ==============================================
 
 static bool destroy_locked(task_t *task)
@@ -313,19 +347,36 @@ static bool destroy_locked(task_t *task)
 }
 
 
-task_t *task_create(void (*entry)(void))
+// ==============================================
+// Public task creation API
+// ==============================================
+
+task_id_t task_create(void (*entry)(void))
 {
     uint64_t flags = irq_save();
-    task_t *task = create_locked(entry);
+
+    task_id_t id = create_locked(entry);
+
     irq_restore(flags);
-    return task;
+
+    return id;
 }
 
-bool task_destroy(task_t *task)
+
+// ==============================================
+// Public task destruction API
+// ==============================================
+
+bool task_destroy(task_id_t id)
 {
     uint64_t flags = irq_save();
+
+    task_t *task = task_lookup_locked(id);
+
     bool result = destroy_locked(task);
+
     irq_restore(flags);
+
     return result;
 }
 
@@ -338,4 +389,3 @@ uint64_t task_get_count(void)
 {
     return task_count;
 }
-

@@ -24,7 +24,7 @@ void sleep_ms(uint64_t milliseconds) {
         1;  // the current tick is already partly over
 
     // Inside a task, let other tasks run while we wait.
-    if (scheduler_get_current() != NULL) {
+    if (scheduler_get_current() != TASK_INVALID_ID) {
         scheduler_sleep_current(required_ticks);
         return;
     }

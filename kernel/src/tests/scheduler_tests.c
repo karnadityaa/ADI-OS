@@ -1,7 +1,9 @@
+
 #include "scheduler_tests.h"
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdbool.h>
 
 #include "scheduler/sched.h"
 #include "time/timekeeping.h"
@@ -14,6 +16,14 @@ static volatile uint64_t task_b_counter = 0;
 
 static volatile char execution_trace[10];
 static volatile uint64_t trace_index = 0;
+
+static volatile uint64_t stale_id_test_counter = 0;
+
+static void stale_id_test_task(void)
+{
+    stale_id_test_counter++;
+    scheduler_exit_current();
+}
 
 
 // ==============================================
@@ -49,7 +59,7 @@ static void scheduler_test_task_b(void)
 // Sleep and unblock tests
 // ==============================================
 
-static task_t *waiter;
+static task_id_t waiter = TASK_INVALID_ID;
 static volatile bool woken;
 static volatile bool wake_ok;
 
@@ -75,14 +85,15 @@ static bool test_sleep_and_unblock(void)
     wake_ok = false;
 
     waiter = task_create(waiter_task);
-    task_t *sleeper = task_create(sleeper_task);
+    task_id_t sleeper = task_create(sleeper_task);
 
-    if (waiter == NULL || sleeper == NULL)
+    if (waiter == TASK_INVALID_ID ||
+        sleeper == TASK_INVALID_ID)
     {
-        if (waiter != NULL)
+        if (waiter != TASK_INVALID_ID)
             task_destroy(waiter);
 
-        if (sleeper != NULL)
+        if (sleeper != TASK_INVALID_ID)
             task_destroy(sleeper);
 
         return false;
@@ -107,7 +118,7 @@ static bool test_sleep_and_unblock(void)
 
     // The reaper must have reclaimed both application tasks.
     bool success = woken && wake_ok &&
-        scheduler_get_current() == NULL &&
+        scheduler_get_current() == TASK_INVALID_ID &&
         task_get_count() == SCHEDULER_BASE_TASK_COUNT;
 
     if (success)
@@ -150,15 +161,15 @@ static bool test_preemption(void)
     spin_count[0] = spin_count[1] = 0;
     spin_switches[0] = spin_switches[1] = 0;
 
-    task_t *a = task_create(spin_a);
-    task_t *b = task_create(spin_b);
+    task_id_t a = task_create(spin_a);
+    task_id_t b = task_create(spin_b);
 
-    if (a == NULL || b == NULL)
+    if (a == TASK_INVALID_ID || b == TASK_INVALID_ID)
     {
-        if (a != NULL)
+        if (a != TASK_INVALID_ID)
             task_destroy(a);
 
-        if (b != NULL)
+        if (b != TASK_INVALID_ID)
             task_destroy(b);
 
         return false;
@@ -181,14 +192,87 @@ static bool test_preemption(void)
 
     scheduler_start();
 
-    // Do not dereference a or b: the reaper has destroyed them.
+    // IDs remain safe to retain after the reaper destroys their tasks.
     bool success = spin_switches[0] >= 3 &&
         spin_switches[1] >= 3 &&
-        scheduler_get_current() == NULL &&
+        scheduler_get_current() == TASK_INVALID_ID &&
         task_get_count() == SCHEDULER_BASE_TASK_COUNT;
 
     if (success)
         serial_print("DEBUG: Preemption test passed\r\n");
+
+    return success;
+}
+
+// ==============================================
+// Stale task ID regression test
+// ==============================================
+
+static bool test_stale_task_id(void)
+{
+    stale_id_test_counter = 0;
+
+    // Create Task A.
+    task_id_t old_id = task_create(stale_id_test_task);
+
+    if (old_id == TASK_INVALID_ID)
+        return false;
+
+    if (!scheduler_add_task(old_id))
+    {
+        task_destroy(old_id);
+        return false;
+    }
+
+    // Run Task A and allow the reaper to reclaim it.
+    scheduler_start();
+
+    if (stale_id_test_counter != 1 ||
+        task_get_count() != SCHEDULER_BASE_TASK_COUNT)
+    {
+        return false;
+    }
+
+    // Create Task B. Its slot may be reused, but its ID must differ.
+    task_id_t new_id = task_create(stale_id_test_task);
+
+    if (new_id == TASK_INVALID_ID)
+        return false;
+
+    if (new_id == old_id)
+    {
+        task_destroy(new_id);
+        return false;
+    }
+
+    // Old ID must not operate on Task B.
+    bool stale_rejected =
+        !task_destroy(old_id) &&
+        !scheduler_remove_task(old_id) &&
+        !scheduler_unblock(old_id);
+
+    if (!stale_rejected)
+    {
+        task_destroy(new_id);
+        return false;
+    }
+
+    // Task B must still be valid and runnable.
+    if (!scheduler_add_task(new_id))
+    {
+        task_destroy(new_id);
+        return false;
+    }
+
+    scheduler_start();
+
+    bool success =
+        stale_id_test_counter == 2 &&
+        scheduler_get_current() == TASK_INVALID_ID &&
+        task_get_count() == SCHEDULER_BASE_TASK_COUNT;
+
+    if (success)
+        serial_print("DEBUG: Stale task ID test passed\r\n");
 
     return success;
 }
@@ -210,14 +294,14 @@ bool scheduler_tests_run(void)
     if (task_get_count() != SCHEDULER_BASE_TASK_COUNT)
         return false;
 
-    task_t *task_a = task_create(scheduler_test_task_a);
+    task_id_t task_a = task_create(scheduler_test_task_a);
 
-    if (task_a == NULL)
+    if (task_a == TASK_INVALID_ID)
         return false;
 
-    task_t *task_b = task_create(scheduler_test_task_b);
+    task_id_t task_b = task_create(scheduler_test_task_b);
 
-    if (task_b == NULL)
+    if (task_b == TASK_INVALID_ID)
     {
         task_destroy(task_a);
         return false;
@@ -258,7 +342,7 @@ bool scheduler_tests_run(void)
         task_a_counter == 5 &&
         task_b_counter == 5 &&
         trace_correct &&
-        scheduler_get_current() == NULL &&
+        scheduler_get_current() == TASK_INVALID_ID &&
         task_get_count() == SCHEDULER_BASE_TASK_COUNT;
 
     if (!success)
@@ -266,5 +350,7 @@ bool scheduler_tests_run(void)
 
     serial_print("DEBUG: Scheduler round-robin tests passed\r\n");
 
-    return test_sleep_and_unblock() && test_preemption();
+    return test_sleep_and_unblock() &&
+       test_preemption() &&
+       test_stale_task_id();
 }
