@@ -28,6 +28,7 @@ typedef struct task
     uint64_t id;
     task_state_t state;
     bool registered;
+    bool system;
     uint64_t wake_tick;
     void (*entry)(void);
     uint64_t stack_base;

@@ -314,6 +314,9 @@ task_t *task_lookup_locked(task_id_t id)
 
 static bool destroy_locked(task_t *task)
 {
+    if (task != NULL && task->system)
+    return false;
+
     if (!initialized || task == NULL)
         return false;
 
