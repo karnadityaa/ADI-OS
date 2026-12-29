@@ -16,17 +16,84 @@ static uint64_t bootstrap_rsp = 0;
 
 static bool initialized = false;
 
-// Runs when every task is waiting. Not in the registry.
+// Runs when every application task is waiting. Not in the registry.
 static task_t *idle_task = NULL;
+
+// Cleans up terminated tasks on its own stack.
+static task_t *reaper_task = NULL;
+
+// Indicates that terminated tasks need cleanup.
+static bool reaper_pending = false;
 
 #define TIME_SLICE_TICKS 5   // 50 ms at 100 Hz
 static uint64_t slice_ticks = 0;
 static uint64_t next_slot = 0;
+static void reaper_loop(void);
+static bool add_task_locked(task_t *task);
+static bool remove_task_locked(task_t *task);
+static bool has_live_tasks(void);
+static void schedule_current(void);
 
 static void idle_loop(void)
 {
     for (;;)
         __asm__ volatile ("sti; hlt" ::: "memory");
+}
+
+static void reaper_loop(void)
+{
+    for (;;)
+    {
+        uint64_t flags = irq_save();
+
+        if (!reaper_pending)
+        {
+            reaper_task->state = TASK_BLOCKED;
+            schedule_current();
+            irq_restore(flags);
+            continue;
+        }
+
+        reaper_pending = false;
+
+        uint64_t i = 0;
+
+        while (i < registered_count)
+        {
+            task_t *task = registered_tasks[i];
+
+            if (task != reaper_task &&
+                task->state == TASK_TERMINATED)
+            {
+                if (remove_task_locked(task))
+                {
+                    if (!task_destroy(task))
+                    {
+                        // Restore the task at its original registry position.
+                        for (uint64_t j = registered_count; j > i; j--)
+                            registered_tasks[j] = registered_tasks[j - 1];
+
+                        registered_tasks[i] = task;
+                        registered_count++;
+                        task->registered = true;
+
+                        // Skip this failed task and continue with the next one.
+                        i++;
+                    }
+                }
+                else
+                {
+                    i++;
+                }
+            }
+            else
+            {
+                i++;
+            }
+        }
+
+        irq_restore(flags);
+    }
 }
 
 
@@ -48,13 +115,41 @@ bool scheduler_init(void)
     registered_count = 0;
     current_task = NULL;
     bootstrap_rsp = 0;
+    next_slot = 0;
+    slice_ticks = 0;
 
     idle_task = task_create(idle_loop);
 
     if (idle_task == NULL)
         return false;
 
+    reaper_task = task_create(reaper_loop);
+
+    if (reaper_task == NULL)
+    {
+        task_destroy(idle_task);
+        idle_task = NULL;
+        return false;
+    }
+
+    reaper_pending = false;
     initialized = true;
+
+    if (!add_task_locked(reaper_task))
+    {
+        initialized = false;
+
+        task_destroy(reaper_task);
+        task_destroy(idle_task);
+
+        reaper_task = NULL;
+        idle_task = NULL;
+
+        return false;
+    }
+
+    // The reaper sleeps until terminated tasks need cleanup.
+    reaper_task->state = TASK_BLOCKED;
 
     return true;
 }
@@ -148,12 +243,11 @@ static task_t *select_next_task(void)
     return NULL;
 }
 
-// Make tasks whose sleep has ended runnable.
-// Returns true if any task is still sleeping.
-static bool wake_sleepers(void)
+// Make tasks whose sleep period has ended runnable.
+
+static void wake_sleepers(void)
 {
     uint64_t now = lapic_timer_get_ticks();
-    bool still_sleeping = false;
 
     for (uint64_t i = 0; i < registered_count; i++)
     {
@@ -164,11 +258,7 @@ static bool wake_sleepers(void)
 
         if (now >= task->wake_tick)
             task->state = TASK_READY;
-        else
-            still_sleeping = true;
     }
-
-    return still_sleeping;
 }
 
 // Check whether any registered task is still alive.
@@ -177,6 +267,9 @@ static bool has_live_tasks(void)
     for (uint64_t i = 0; i < registered_count; i++)
     {
         task_t *task = registered_tasks[i];
+
+        if (task == reaper_task)
+            continue;
 
         if (task->state != TASK_TERMINATED &&
             task->state != TASK_UNUSED)
@@ -305,6 +398,16 @@ static void leave_current(task_state_t state)
     if (initialized && current_task != NULL && current_task != idle_task)
     {
         current_task->state = state;
+
+        // Wake the reaper when an application task terminates.
+        if (state == TASK_TERMINATED && reaper_task != NULL)
+        {
+            reaper_pending = true;
+
+            if (reaper_task->state == TASK_BLOCKED)
+                reaper_task->state = TASK_READY;
+        }
+
         schedule_current();
     }
 

@@ -7,6 +7,8 @@
 #include "time/timekeeping.h"
 #include "drivers/serial.h"
 
+#define SCHEDULER_BASE_TASK_COUNT 2
+
 static volatile uint64_t task_a_counter = 0;
 static volatile uint64_t task_b_counter = 0;
 
@@ -15,7 +17,7 @@ static volatile uint64_t trace_index = 0;
 
 
 // ==============================================
-// Test task A
+// Cooperative round-robin test tasks
 // ==============================================
 
 static void scheduler_test_task_a(void)
@@ -30,11 +32,6 @@ static void scheduler_test_task_a(void)
     scheduler_exit_current();
 }
 
-
-// ==============================================
-// Test task B
-// ==============================================
-
 static void scheduler_test_task_b(void)
 {
     for (uint64_t i = 0; i < 5; i++)
@@ -47,6 +44,10 @@ static void scheduler_test_task_b(void)
     scheduler_exit_current();
 }
 
+
+// ==============================================
+// Sleep and unblock tests
+// ==============================================
 
 static task_t *waiter;
 static volatile bool woken;
@@ -61,8 +62,11 @@ static void waiter_task(void)
 static void sleeper_task(void)
 {
     uint64_t before = uptime_ms();
+
     sleep_ms(30);
-    wake_ok = uptime_ms() - before >= 30 && scheduler_unblock(waiter);
+
+    wake_ok = uptime_ms() - before >= 30 &&
+        scheduler_unblock(waiter);
 }
 
 static bool test_sleep_and_unblock(void)
@@ -73,23 +77,49 @@ static bool test_sleep_and_unblock(void)
     waiter = task_create(waiter_task);
     task_t *sleeper = task_create(sleeper_task);
 
-    if (!scheduler_add_task(waiter) || !scheduler_add_task(sleeper))
+    if (waiter == NULL || sleeper == NULL)
+    {
+        if (waiter != NULL)
+            task_destroy(waiter);
+
+        if (sleeper != NULL)
+            task_destroy(sleeper);
+
         return false;
+    }
+
+    if (!scheduler_add_task(waiter))
+    {
+        task_destroy(waiter);
+        task_destroy(sleeper);
+        return false;
+    }
+
+    if (!scheduler_add_task(sleeper))
+    {
+        scheduler_remove_task(waiter);
+        task_destroy(waiter);
+        task_destroy(sleeper);
+        return false;
+    }
 
     scheduler_start();
 
+    // The reaper must have reclaimed both application tasks.
     bool success = woken && wake_ok &&
-        waiter->state == TASK_TERMINATED &&
-        sleeper->state == TASK_TERMINATED;
+        scheduler_get_current() == NULL &&
+        task_get_count() == SCHEDULER_BASE_TASK_COUNT;
 
-    success = scheduler_remove_task(waiter) && success;
-    success = scheduler_remove_task(sleeper) && success;
-    success = task_destroy(waiter) && success;
-    success = task_destroy(sleeper) && success;
+    if (success)
+        serial_print("DEBUG: Sleep and unblock test passed\r\n");
 
     return success;
 }
 
+
+// ==============================================
+// Timer-based preemption tests
+// ==============================================
 
 static volatile uint64_t spin_count[2];
 static volatile uint64_t spin_switches[2];
@@ -123,18 +153,39 @@ static bool test_preemption(void)
     task_t *a = task_create(spin_a);
     task_t *b = task_create(spin_b);
 
-    if (!scheduler_add_task(a) || !scheduler_add_task(b))
+    if (a == NULL || b == NULL)
+    {
+        if (a != NULL)
+            task_destroy(a);
+
+        if (b != NULL)
+            task_destroy(b);
+
         return false;
+    }
+
+    if (!scheduler_add_task(a))
+    {
+        task_destroy(a);
+        task_destroy(b);
+        return false;
+    }
+
+    if (!scheduler_add_task(b))
+    {
+        scheduler_remove_task(a);
+        task_destroy(a);
+        task_destroy(b);
+        return false;
+    }
 
     scheduler_start();
 
-    // Each must have seen the other make progress several times.
-    bool success = spin_switches[0] >= 3 && spin_switches[1] >= 3;
-
-    success = scheduler_remove_task(a) && success;
-    success = scheduler_remove_task(b) && success;
-    success = task_destroy(a) && success;
-    success = task_destroy(b) && success;
+    // Do not dereference a or b: the reaper has destroyed them.
+    bool success = spin_switches[0] >= 3 &&
+        spin_switches[1] >= 3 &&
+        scheduler_get_current() == NULL &&
+        task_get_count() == SCHEDULER_BASE_TASK_COUNT;
 
     if (success)
         serial_print("DEBUG: Preemption test passed\r\n");
@@ -154,6 +205,9 @@ bool scheduler_tests_run(void)
     trace_index = 0;
 
     if (!scheduler_init())
+        return false;
+
+    if (task_get_count() != SCHEDULER_BASE_TASK_COUNT)
         return false;
 
     task_t *task_a = task_create(scheduler_test_task_a);
@@ -199,27 +253,18 @@ bool scheduler_tests_run(void)
             trace_correct = false;
     }
 
-    // Both tasks should have blocked and returned control here.
+    // The reaper should have reclaimed both tasks before returning.
     bool success =
-    task_a_counter == 5 &&
-    task_b_counter == 5 &&
-    trace_correct &&
-    task_a->state == TASK_TERMINATED &&
-    task_b->state == TASK_TERMINATED &&
-    scheduler_get_current() == NULL;
+        task_a_counter == 5 &&
+        task_b_counter == 5 &&
+        trace_correct &&
+        scheduler_get_current() == NULL &&
+        task_get_count() == SCHEDULER_BASE_TASK_COUNT;
 
-    // Both tasks have stopped running. Remove them before freeing stacks.
-    if (!scheduler_remove_task(task_a))
-        success = false;
+    if (!success)
+        return false;
 
-    if (!scheduler_remove_task(task_b))
-        success = false;
+    serial_print("DEBUG: Scheduler round-robin tests passed\r\n");
 
-    if (!task_destroy(task_a))
-        success = false;
-
-    if (!task_destroy(task_b))
-        success = false;
-
-    return success && test_sleep_and_unblock() && test_preemption();
+    return test_sleep_and_unblock() && test_preemption();
 }
