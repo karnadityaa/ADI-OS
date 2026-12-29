@@ -171,6 +171,23 @@ static bool wake_sleepers(void)
     return still_sleeping;
 }
 
+// Check whether any registered task is still alive.
+static bool has_live_tasks(void)
+{
+    for (uint64_t i = 0; i < registered_count; i++)
+    {
+        task_t *task = registered_tasks[i];
+
+        if (task->state != TASK_TERMINATED &&
+            task->state != TASK_UNUSED)
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 // ==============================================
 // Public entry points. Interrupts stay off while
 // scheduler data changes. context_switch() saves
@@ -206,19 +223,29 @@ static void switch_to(task_t *next)
         context_switch(&previous->saved_rsp, next->saved_rsp);
 }
 
-// Call with interrupts disabled, after setting the current state.
+// ==============================================
+// Schedule the next runnable task
+// ==============================================
+
 static void schedule_current(void)
 {
     task_t *previous = current_task;
-    bool sleeping = wake_sleepers();
+
+    wake_sleepers();
+
     task_t *next = select_next_task();
 
     if (next == NULL)
     {
-        if (previous != idle_task && previous->state == TASK_READY)
+        if (previous != idle_task &&
+            previous->state == TASK_READY)
+        {
             next = previous;
-        else if (sleeping)
+        }
+        else if (has_live_tasks())
+        {
             next = idle_task;
+        }
     }
 
     if (next != NULL)
@@ -227,10 +254,11 @@ static void schedule_current(void)
         return;
     }
 
-    // Nothing left to wait for: return to the bootstrap context.
+    // All registered tasks have terminated.
     current_task = NULL;
     context_switch(&previous->saved_rsp, bootstrap_rsp);
 }
+
 
 void scheduler_start(void)
 {

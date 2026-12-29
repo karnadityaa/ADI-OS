@@ -27,11 +27,7 @@ static void scheduler_test_task_a(void)
         scheduler_yield();
     }
 
-    scheduler_block_current();
-
-    // A blocked task must never continue executing.
-    for (;;)
-        __asm__ volatile ("cli; hlt" ::: "memory");
+    scheduler_exit_current();
 }
 
 
@@ -48,11 +44,7 @@ static void scheduler_test_task_b(void)
         scheduler_yield();
     }
 
-    scheduler_block_current();
-
-    // A blocked task must never continue executing.
-    for (;;)
-        __asm__ volatile ("cli; hlt" ::: "memory");
+    scheduler_exit_current();
 }
 
 
@@ -212,8 +204,8 @@ bool scheduler_tests_run(void)
     task_a_counter == 5 &&
     task_b_counter == 5 &&
     trace_correct &&
-    task_a->state == TASK_BLOCKED &&
-    task_b->state == TASK_BLOCKED &&
+    task_a->state == TASK_TERMINATED &&
+    task_b->state == TASK_TERMINATED &&
     scheduler_get_current() == NULL;
 
     // Both tasks have stopped running. Remove them before freeing stacks.
