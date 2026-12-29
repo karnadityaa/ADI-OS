@@ -179,10 +179,6 @@ bool scheduler_init(void)
     reaper_task->system = true;
 
     return true;
-
-    // Callers must not remove or destroy these.
-    idle_task->system = true;
-    reaper_task->system = true;
 }
 
 
