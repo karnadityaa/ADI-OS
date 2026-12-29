@@ -174,7 +174,15 @@ bool scheduler_init(void)
     // The reaper sleeps until terminated tasks need cleanup.
     reaper_task->state = TASK_BLOCKED;
 
+    // Callers must not remove or destroy these.
+    idle_task->system = true;
+    reaper_task->system = true;
+
     return true;
+
+    // Callers must not remove or destroy these.
+    idle_task->system = true;
+    reaper_task->system = true;
 }
 
 
@@ -327,7 +335,8 @@ bool scheduler_remove_task(task_id_t id)
     uint64_t flags = irq_save();
 
     task_t *task = task_lookup_locked(id);
-    bool result = remove_task_locked(task);
+    bool result = task != NULL && !task->system &&
+        remove_task_locked(task);
 
     irq_restore(flags);
 
