@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 void serial_init(void);
+void serial_panic_unlock(void); // fatal errors only
 bool serial_is_initialized(void);
 void serial_putc(char c);
 void serial_print(const char *str);

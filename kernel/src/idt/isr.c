@@ -82,6 +82,8 @@ void isr_handler(struct interrupt_frame *frame)
         last_exception_name = exception_names[frame->vector];
     }
 
+    serial_panic_unlock();
+
     serial_print("\r\nKERNEL EXCEPTION: ");
     serial_print(
         frame->vector < 32

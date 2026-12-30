@@ -20,6 +20,11 @@ static bool initialized = false;
 /* Protects complete serial output operations. */
 static spinlock_t serial_lock = SPINLOCK_INIT;
 
+void serial_panic_unlock(void)
+{
+    spinlock_init(&serial_lock);
+}
+
 static inline void outb(uint16_t port, uint8_t value)
 {
     __asm__ volatile (

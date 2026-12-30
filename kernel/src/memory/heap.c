@@ -274,7 +274,14 @@ void *kmalloc(size_t size)
         /*
          * No block fits. Grow the heap and retry.
          */
-        if (!heap_grow_locked())
+        uint64_t missing = requested_size + sizeof(heap_block_t) -
+            (heap_tail->free ? heap_tail->size : 0);
+        uint64_t pages = (missing + PAGE_MASK) / PAGE_SIZE;
+
+        // The extra pages are for page tables.
+        if (pages + pages / 512 + 3 > pmm_get_free_pages() ||
+            pages * PAGE_SIZE > HEAP_MAX_SIZE - heap_committed ||
+            !heap_grow_locked())
         {
             spinlock_unlock_irqrestore(&heap_lock, flags);
             return NULL;
