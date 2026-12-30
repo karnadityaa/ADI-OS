@@ -5,6 +5,7 @@
 
 #include "pmm.h"
 #include "memory.h"
+#include "sync/spinlock.h"
 
 #define PAGE_SIZE 4096ULL
 #define PAGE_MASK (PAGE_SIZE - 1)
@@ -17,6 +18,9 @@ static uint64_t managed_frames;
 static uint64_t free_frames;
 
 static uint64_t allocation_hint = 1;
+
+/* Protects PMM bitmaps, counters, and allocation metadata. */
+static spinlock_t pmm_lock = SPINLOCK_INIT;
 
 static bool add_overflow_u64(
     uint64_t a,
@@ -253,7 +257,7 @@ bool pmm_init(
     return true;
 }
 
-uint64_t pmm_alloc(void)
+static uint64_t pmm_alloc_locked(void)
 {
     if (used_bitmap == NULL || free_frames == 0)
         return 0;
@@ -293,7 +297,7 @@ uint64_t pmm_alloc(void)
     return 0;
 }
 
-bool pmm_free(uint64_t physical_address)
+static bool pmm_free_locked(uint64_t physical_address)
 {
     if (used_bitmap == NULL)
         return false;
@@ -324,12 +328,52 @@ bool pmm_free(uint64_t physical_address)
     return true;
 }
 
+/*
+ * Public allocation API.
+ */
+uint64_t pmm_alloc(void)
+{
+    uint64_t flags = spinlock_lock_irqsave(&pmm_lock);
+
+    uint64_t physical_address = pmm_alloc_locked();
+
+    spinlock_unlock_irqrestore(&pmm_lock, flags);
+
+    return physical_address;
+}
+
+/*
+ * Public deallocation API.
+ */
+bool pmm_free(uint64_t physical_address)
+{
+    uint64_t flags = spinlock_lock_irqsave(&pmm_lock);
+
+    bool result = pmm_free_locked(physical_address);
+
+    spinlock_unlock_irqrestore(&pmm_lock, flags);
+
+    return result;
+}
+
 uint64_t pmm_get_total_pages(void)
 {
-    return managed_frames;
+    uint64_t flags = spinlock_lock_irqsave(&pmm_lock);
+
+    uint64_t result = managed_frames;
+
+    spinlock_unlock_irqrestore(&pmm_lock, flags);
+
+    return result;
 }
 
 uint64_t pmm_get_free_pages(void)
 {
-    return free_frames;
+    uint64_t flags = spinlock_lock_irqsave(&pmm_lock);
+
+    uint64_t result = free_frames;
+
+    spinlock_unlock_irqrestore(&pmm_lock, flags);
+
+    return result;
 }

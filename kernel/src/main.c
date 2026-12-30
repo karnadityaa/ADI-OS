@@ -20,6 +20,7 @@
 #include "time/timekeeping.h"
 #include "tests/time_tests.h"
 #include "tests/scheduler_tests.h"
+#include "memory/heap.h"
 
 #define MAX_WIDTH  1920
 #define MAX_HEIGHT 1080
@@ -245,7 +246,12 @@ void kmain(void)
         hcf();
     }
 
+    if (!heap_init()) {
+        serial_print("ERROR: Kernel heap initialization failed\r\n");
+        hcf();
+    }
 
+    serial_print("DEBUG: Kernel heap initialized\r\n");
 
     logs[1].state = ADI_LOG_OK;
     logs[1].text = "Physical memory manager initialized";

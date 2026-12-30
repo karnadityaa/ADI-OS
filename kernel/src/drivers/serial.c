@@ -1,19 +1,8 @@
-#ifndef SERIAL_H
-#define SERIAL_H
-
-#include <stdint.h>
-#include <stdbool.h>
-
-void serial_init(void);
-bool serial_is_initialized(void);
-void serial_putc(char c);
-void serial_print(const char *str);
-void serial_print_hex(uint64_t value);
-
-#endif
 #include "serial.h"
+#include "sync/spinlock.h"
 
 #include <stdint.h>
+#include <stddef.h>
 
 #define COM1 0x3F8
 
@@ -27,6 +16,9 @@ void serial_print_hex(uint64_t value);
 #define SERIAL_TIMEOUT 1000000
 
 static bool initialized = false;
+
+/* Protects complete serial output operations. */
+static spinlock_t serial_lock = SPINLOCK_INIT;
 
 static inline void outb(uint16_t port, uint8_t value)
 {
@@ -79,7 +71,11 @@ bool serial_is_initialized(void)
     return initialized;
 }
 
-void serial_putc(char c)
+/*
+ * Internal character output.
+ * Caller must already hold serial_lock.
+ */
+static void serial_putc_locked(char c)
 {
     if (!initialized)
         return;
@@ -95,19 +91,46 @@ void serial_putc(char c)
     }
 }
 
-void serial_print(const char *str)
+/*
+ * Public single-character output API.
+ */
+void serial_putc(char c)
 {
-    if (!str)
-        return;
+    uint64_t flags = spinlock_lock_irqsave(&serial_lock);
 
-    while (*str)
-        serial_putc(*str++);
+    serial_putc_locked(c);
+
+    spinlock_unlock_irqrestore(&serial_lock, flags);
 }
 
+/*
+ * Print a complete string without interleaving
+ * with other serial output operations.
+ */
+void serial_print(const char *str)
+{
+    if (str == NULL)
+        return;
+
+    uint64_t flags = spinlock_lock_irqsave(&serial_lock);
+
+    while (*str)
+        serial_putc_locked(*str++);
+
+    spinlock_unlock_irqrestore(&serial_lock, flags);
+}
+
+/*
+ * Print a complete 64-bit hexadecimal value.
+ */
 void serial_print_hex(uint64_t value)
 {
     static const char digits[] = "0123456789ABCDEF";
 
+    uint64_t flags = spinlock_lock_irqsave(&serial_lock);
+
     for (int shift = 60; shift >= 0; shift -= 4)
-        serial_putc(digits[(value >> shift) & 0xF]);
+        serial_putc_locked(digits[(value >> shift) & 0xF]);
+
+    spinlock_unlock_irqrestore(&serial_lock, flags);
 }

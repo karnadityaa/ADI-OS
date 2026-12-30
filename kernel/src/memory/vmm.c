@@ -4,6 +4,7 @@
 
 #include "vmm.h"
 #include "pmm.h"
+#include "sync/spinlock.h"
 
 // ==============================================
 // Paging constants
@@ -38,6 +39,9 @@ static uint64_t hhdm_offset = 0;
 static volatile uint64_t *pml4 = NULL;
 
 static bool initialized = false;
+
+/* Protects page-table operations and VMM state. */
+static spinlock_t vmm_lock = SPINLOCK_INIT;
 
 
 // ==============================================
@@ -241,7 +245,7 @@ bool vmm_is_initialized(void)
 // Translate virtual address to physical
 // ==============================================
 
-bool vmm_translate(
+static bool vmm_translate_locked(
     uint64_t virtual_address,
     uint64_t *physical_address
 )
@@ -358,7 +362,7 @@ bool vmm_translate(
 // Map a 4 KiB virtual page
 // ==============================================
 
-bool vmm_map_page(
+static bool vmm_map_page_locked(
     uint64_t virtual_address,
     uint64_t physical_address,
     uint64_t flags
@@ -474,7 +478,7 @@ bool vmm_map_page(
 // Unmap a 4 KiB virtual page
 // ==============================================
 
-bool vmm_unmap_page(uint64_t virtual_address)
+static bool vmm_unmap_page_locked(uint64_t virtual_address)
 {
     if (!initialized)
         return false;
@@ -576,4 +580,59 @@ bool vmm_unmap_page(uint64_t virtual_address)
     );
 
     return true;
+}
+/*
+ * Public translation API.
+ */
+bool vmm_translate(
+    uint64_t virtual_address,
+    uint64_t *physical_address
+)
+{
+    uint64_t flags = spinlock_lock_irqsave(&vmm_lock);
+
+    bool result = vmm_translate_locked(
+        virtual_address,
+        physical_address
+    );
+
+    spinlock_unlock_irqrestore(&vmm_lock, flags);
+
+    return result;
+}
+
+/*
+ * Public mapping API.
+ */
+bool vmm_map_page(
+    uint64_t virtual_address,
+    uint64_t physical_address,
+    uint64_t flags
+)
+{
+    uint64_t irq_flags = spinlock_lock_irqsave(&vmm_lock);
+
+    bool result = vmm_map_page_locked(
+        virtual_address,
+        physical_address,
+        flags
+    );
+
+    spinlock_unlock_irqrestore(&vmm_lock, irq_flags);
+
+    return result;
+}
+
+/*
+ * Public unmapping API.
+ */
+bool vmm_unmap_page(uint64_t virtual_address)
+{
+    uint64_t flags = spinlock_lock_irqsave(&vmm_lock);
+
+    bool result = vmm_unmap_page_locked(virtual_address);
+
+    spinlock_unlock_irqrestore(&vmm_lock, flags);
+
+    return result;
 }
