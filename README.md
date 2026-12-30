@@ -1,177 +1,114 @@
 # ADI-OS
 
-**ADI-OS** is a hobby operating-system project targeting **x86-64**, written in **C and x86-64 assembly**, and booted with the **Limine** bootloader. It is being developed as a learning project, one kernel subsystem at a time.
+**ADI-OS** is a hobby operating system for **x86-64**, written from scratch in **C and x86-64 assembly** and booted with **Limine**. It is a learning project, built one kernel subsystem at a time.
 
-> **Status:** Early kernel bring-up. The kernel boots in QEMU, initializes the framebuffer, GDT and IDT, and has a basic Physical Memory Manager (PMM). Current work is focused on read-only inspection of Limine's active page tables before implementing a Virtual Memory Manager (VMM).
+> **Status:** The kernel has memory management, interrupt handling, timers, a preemptive scheduler and a kernel heap. It is tested in QEMU. There is no user mode, filesystem or shell yet.
 
-## Features implemented
+## Features
 
-- Limine boot using Base Revision 6.
-- Framebuffer initialization and basic drawing/blitting support.
-- ADI-OS boot screen with a dark background, teal accent, progress indicator and status logs.
-- GDT initialization.
-- IDT initialization and an initial exception handler.
-- Freestanding `memcpy`, `memset`, `memmove` and `memcmp`.
-- Basic PMM using Limine's memory map and HHDM.
-- Read-only inspection of the active x86-64 paging structures.
+**Boot and display**
+- Limine boot (base revision 6)
+- Framebuffer driver, bitmap font and custom boot screen (up to 1920×1080)
+- COM1 serial output at 115200 8N1
 
-## Technology
+**CPU and interrupts**
+- GDT and TSS, with a separate IST stack for double faults
+- IDT, exception reports over serial (including CR2) and a handler for the APIC spurious vector
+- Legacy PIC (remapped to vectors 32–47) and IRQ dispatch
+- PIT timer and Local APIC (xAPIC mode)
+- Local APIC timer at 100 Hz, calibrated against the PIT
 
-| Component | Choice |
-|---|---|
-| Architecture | x86-64 |
-| Languages | C and x86-64 assembly |
-| Bootloader | Limine |
-| Boot protocol | Limine Base Revision 6 |
-| Emulator | QEMU |
-| Development environment | Ubuntu on WSL2 |
-| Build system | GNU Make |
+**Memory**
+- Physical memory manager for 4 KiB pages
+- Virtual memory manager with map, unmap and translate
+- Kernel heap (`kmalloc` / `kfree`) with block splitting and merging
 
-## Repository layout
+**Tasks and time**
+- Preemptive round-robin scheduler with a 50 ms time slice
+- Sleeping, blocking, unblocking and task exit
+- Idle task, and a reaper that frees finished tasks
+- Task IDs that are not reused, and guard pages below task stacks
+- `uptime_ms()` and `sleep_ms()`
 
-Known high-level layout (the actual repository may contain additional files):
-
-```text
-ADI-OS/
-├── kernel/
-│   ├── GNUmakefile
-│   ├── linker-scripts/
-│   │   └── x86_64.lds
-│   ├── src/
-│   │   ├── main.c
-│   │   ├── framebuffer.c
-│   │   ├── framebuffer.h
-│   │   ├── bootscreen.c
-│   │   ├── bootscreen.h
-│   │   ├── font.c
-│   │   ├── font8x16.h
-│   │   ├── gdt/
-│   │   ├── idt/
-│   │   └── memory/
-│   └── bin/
-│       └── kernel
-├── freestanding-lgrt/
-├── Makefile
-└── README.md
-```
+**Synchronization**
+- Spinlocks and interrupt save/restore
+- Locking for the PMM, VMM, heap and serial driver
 
 ## Build and run
 
-Open Ubuntu WSL from Windows:
-
-```cmd
-wsl -d Ubuntu
-```
-
-Then:
+Developed on Ubuntu (WSL2) with GCC, GNU Make, `xorriso` and QEMU.
 
 ```bash
-cd ~/ADI-OS
-make
-make run
+make        # build template.iso
+make run    # boot it in QEMU
 ```
+
+Kernel messages and test results appear in the terminal over serial.
 
 For a clean rebuild:
 
 ```bash
-make clean
-make
-make run
+make clean && make run
 ```
 
-The root Makefile builds the bootable `template.iso` and launches QEMU through the run target. The kernel ELF is expected at `kernel/bin/kernel`.
+## Tests
 
-## Physical Memory Manager
+Tests run at every boot and report over serial. They cover:
 
-The PMM is located in:
+- PMM allocation and freeing
+- VMM mapping and translation
+- Heap allocation, reuse, merging, growth and invalid frees
+- Timekeeping and sleeping
+- Cooperative switching, sleep/unblock, preemption and stale task IDs
+
+## Source layout
 
 ```text
-kernel/src/memory/pmm.c
-kernel/src/memory/pmm.h
+kernel/src/
+├── main.c          Kernel entry point and initialization
+├── drivers/        Serial, PIC, PIT, Local APIC and APIC timer
+├── gdt/            GDT and TSS
+├── idt/            IDT, exception stubs, ISR and IRQ dispatch
+├── memory/         PMM, VMM and heap
+├── scheduler/      Tasks, scheduler and context switch
+├── sync/           Spinlock
+├── time/           Uptime and sleep
+├── tests/          Boot-time tests
+├── framebuffer.c   Framebuffer drawing
+├── bootscreen.c    Boot screen
+└── font.c          Text rendering
 ```
 
-Its current public interface is:
+## Memory layout
 
-```c
-bool pmm_init(const struct limine_memmap_response *memmap,
-              uint64_t hhdm_offset);
-uint64_t pmm_alloc(void);
-bool pmm_free(uint64_t physical_address);
-uint64_t pmm_get_total_pages(void);
-uint64_t pmm_get_free_pages(void);
-```
-
-The PMM uses Limine's memory map and the Higher Half Direct Map (HHDM) offset.
-
-Basic tests have passed for:
-- Allocate/free round trip.
-- Three distinct, page-aligned allocations.
-- Freeing pages in a different order.
-- Rejecting double-free and unaligned free operations.
-- Restoring the original free-page count after the tests.
-
-**Known limitations:** The PMM is not synchronized for concurrent use and does not currently zero allocated pages. Address these before relying on it for concurrent kernel execution.
-
-## Active page-table investigation
-
-The kernel is examining the page tables installed by Limine. The goal is to understand and preserve the existing mappings before implementing a VMM.
-
-Values observed during one QEMU run:
-
-| Item | Observed value |
+| Region | Base address |
 |---|---|
-| CR3, after masking low 12 bits | `0x7EF9E000` |
-| CR4 | `0x20` |
-| Paging mode indicated by CR4 | Four-level paging; LA57 disabled |
-| HHDM PML4 index | `0x100` |
-| HHDM PML4 entry | `0x000000007EF80027` |
-| Physical address extracted from entry | `0x7EF80000` |
+| Local APIC registers | `0x0000500000000000` |
+| Task stacks | `0x0000600000000000` |
+| Kernel heap (1 GiB maximum) | `0x0000700000000000` |
 
-These values are observations from one run, **not constants**. They can change with boots, QEMU configuration, or bootloader version. Do not hardcode them.
+## Known limitations
 
-The HHDM PML4 entry's Present bit was observed to be set. Its address field points to the next-level table (the PDPT). The current task is to inspect that level safely through the HHDM.
+- Single core only; no SMP or x2APIC support.
+- At most 16 tasks, including the idle and reaper tasks. Each has a 16 KiB stack.
+- The kernel still uses the page tables and boot stack set up by Limine.
+- The heap, task stacks and APIC mapping are in the lower half. They need to move before user mode.
+- Large heap allocations keep interrupts disabled while the heap grows.
+- Screens larger than 1920×1080 are not supported; the kernel halts.
+- Not yet tested on real hardware.
 
-**Important:** During this investigation, do not replace CR3, modify page-table entries, or change paging configuration. First understand the current mappings and memory map, then design the VMM.
+## Roadmap
 
-## Current high-level boot flow
-
-The kernel currently performs these operations:
-
-1. Verify the Limine base revision.
-2. Validate Limine memory-map and HHDM responses.
-3. Read CR3 and derive the active PML4 address through the HHDM.
-4. Initialize the GDT and IDT.
-5. Validate and initialize the framebuffer.
-6. Initialize and display the ADI-OS boot screen.
-7. Initialize the PMM.
-8. Run basic PMM allocation/free checks.
-9. Display diagnostic information and halt.
-
-See `kernel/src/main.c` for the exact current sequence.
-
-## Planned work
-
-These are goals, not claims of completed functionality:
-
-- Finish read-only inspection of PML4, PDPT, page directories and page tables.
-- Design and implement a Virtual Memory Manager.
-- Add hardware interrupt handling and PIC/APIC support.
-- Improve PMM safety, including page clearing and synchronization as appropriate.
-- Continue implementing core kernel services.
-
-## Development guidelines
-
-- Preserve Limine's existing mappings while investigating paging.
-- Do not assume a fixed number of present PML4 entries.
-- Calculate paging indices from actual virtual addresses instead of hardcoding observed values.
-- Make small changes and test each step in QEMU.
-- Keep the kernel freestanding and avoid hosted-library dependencies.
+1. PS/2 keyboard driver
+2. Kernel shell
+3. User mode and system calls
+4. Filesystem and program loading
 
 ## License
 
 ADI-OS is released under the Zero-Clause BSD license (0BSD). See [LICENSE](LICENSE).
 
-## Third-Party Components
+## Third-party components
 
 The boot screen font bitmap is generated from DejaVu Sans Mono.
 
